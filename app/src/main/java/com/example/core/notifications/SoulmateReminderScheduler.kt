@@ -68,6 +68,7 @@ class SoulmateReminderReceiver : BroadcastReceiver() {
                 val prefs = PreferencesRepository(context.applicationContext).preferencesFlow.first()
                 if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
                     SoulmateReminderScheduler.syncReminders(context.applicationContext, prefs.dailyRemindersEnabled)
+                    CustomScheduleManager.enqueueImmediateCheck(context.applicationContext)
                 } else if (prefs.dailyRemindersEnabled) {
                     val slot = intent.getIntExtra(SoulmateReminderScheduler.EXTRA_SLOT_INDEX, 0).coerceIn(0, 2)
                     MeroNotificationHelper.showSoulmateReminderNotification(

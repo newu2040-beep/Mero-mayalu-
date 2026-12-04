@@ -14,6 +14,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -307,6 +308,41 @@ enum class MeroThemeMode(val id: String) {
     }
 }
 
+enum class MeroUiStyle(
+    val id: String,
+    val labelEn: String,
+    val labelNe: String,
+    val subtitleEn: String,
+    val subtitleNe: String
+) {
+    NEUMORPHISM(
+        id = "neumorphism",
+        labelEn = "Neumorphism UI",
+        labelNe = "नियोमोर्फिज्म UI",
+        subtitleEn = "Soft 3D sculpted depth, subtle highlights & inset controls",
+        subtitleNe = "नरम ३डी गहिराइ, सूक्ष्म छाया र उठेको सतह"
+    ),
+    GLASSMORPHISM(
+        id = "glassmorphism",
+        labelEn = "Glassmorphism UI",
+        labelNe = "ग्लासमोर्फिज्म UI",
+        subtitleEn = "Frosted translucent glass, layered glow & crisp depth",
+        subtitleNe = "पारदर्शी फ्रोस्टेड सिसा, नरम चमक र गहिरो तह"
+    ),
+    CREAMY_AESTHETIC(
+        id = "creamy_aesthetic",
+        labelEn = "Creamy Aesthetic UI",
+        labelNe = "क्रिमी एस्थेटिक UI",
+        subtitleEn = "Warm ivory cream, soft pastel tints & calm rounded feel",
+        subtitleNe = "न्यानो क्रिम रङ, कोमल पेस्टल र शान्त गोलो रूप"
+    );
+
+    companion object {
+        fun fromId(id: String): MeroUiStyle =
+            entries.firstOrNull { it.id == id } ?: CREAMY_AESTHETIC
+    }
+}
+
 enum class ProfileBannerPreset(
     val id: String,
     val labelEn: String,
@@ -325,7 +361,66 @@ enum class ProfileBannerPreset(
     }
 }
 
-fun tokensFor(catalog: MeroThemeCatalog, dark: Boolean): MeroColors {
+fun tokensFor(
+    catalog: MeroThemeCatalog,
+    dark: Boolean,
+    uiStyle: MeroUiStyle = MeroUiStyle.CREAMY_AESTHETIC
+): MeroColors {
+    val base = baseTokensFor(catalog, dark)
+    return applyUiStyle(base, uiStyle)
+}
+
+private fun applyUiStyle(base: MeroColors, uiStyle: MeroUiStyle): MeroColors = when (uiStyle) {
+    MeroUiStyle.NEUMORPHISM -> if (!base.isDark) {
+        base.copy(
+            bg = lerp(Color(0xFFECEAE6), base.bg, 0.32f),
+            surface = lerp(Color(0xFFF3F1ED), base.surface, 0.25f),
+            surface2 = lerp(Color(0xFFE0DDD6), base.surface2, 0.35f),
+            border = Color(0xFFFFFFFF).copy(alpha = 0.72f)
+        )
+    } else {
+        base.copy(
+            bg = lerp(Color(0xFF1F2026), base.bg, 0.25f),
+            surface = lerp(Color(0xFF282A33), base.surface, 0.25f),
+            surface2 = lerp(Color(0xFF17181E), base.bg, 0.25f),
+            border = Color(0xFFFFFFFF).copy(alpha = 0.09f)
+        )
+    }
+
+    MeroUiStyle.GLASSMORPHISM -> if (!base.isDark) {
+        base.copy(
+            bg = lerp(Color(0xFFEEF1FB), base.bg, 0.55f),
+            surface = Color(0xFFFFFFFF).copy(alpha = 0.74f),
+            surface2 = lerp(Color(0xFFFFFFFF), base.surface2, 0.50f).copy(alpha = 0.62f),
+            border = Color(0xFFFFFFFF).copy(alpha = 0.80f)
+        )
+    } else {
+        base.copy(
+            bg = lerp(Color(0xFF0E1222), base.bg, 0.45f),
+            surface = lerp(Color(0xFF1C2138), base.surface, 0.42f).copy(alpha = 0.68f),
+            surface2 = lerp(Color(0xFF29304E), base.surface2, 0.42f).copy(alpha = 0.56f),
+            border = Color(0xFFFFFFFF).copy(alpha = 0.22f)
+        )
+    }
+
+    MeroUiStyle.CREAMY_AESTHETIC -> if (!base.isDark) {
+        base.copy(
+            bg = lerp(Color(0xFFFAF2E6), base.bg, 0.28f),
+            surface = lerp(Color(0xFFFFFDF8), base.surface, 0.24f),
+            surface2 = lerp(Color(0xFFF3E6D3), base.surface2, 0.34f),
+            border = lerp(Color(0xFFE7D7C2), base.border, 0.35f)
+        )
+    } else {
+        base.copy(
+            bg = lerp(Color(0xFF1C1612), base.bg, 0.28f),
+            surface = lerp(Color(0xFF28201A), base.surface, 0.28f),
+            surface2 = lerp(Color(0xFF352A22), base.surface2, 0.34f),
+            border = lerp(Color(0xFF4D3E33), base.border, 0.35f)
+        )
+    }
+}
+
+private fun baseTokensFor(catalog: MeroThemeCatalog, dark: Boolean): MeroColors {
     return when (catalog) {
         MeroThemeCatalog.HIMALAYAN_DUSK -> if (!dark) MeroColors(
             bg = Color(0xFFFDF5F7),
@@ -853,11 +948,17 @@ val LocalMeroColors = staticCompositionLocalOf {
     tokensFor(MeroThemeCatalog.HIMALAYAN_DUSK, dark = false)
 }
 
+val LocalMeroUiStyle = staticCompositionLocalOf {
+    MeroUiStyle.CREAMY_AESTHETIC
+}
+
 @Composable
 fun MeroMayaluTheme(
     themeCatalog: MeroThemeCatalog = MeroThemeCatalog.HIMALAYAN_DUSK,
     themeMode: MeroThemeMode = MeroThemeMode.SYSTEM,
     fontCatalog: MeroFontCatalog = MeroFontCatalog.MUKTA,
+    uiStyle: MeroUiStyle = MeroUiStyle.CREAMY_AESTHETIC,
+    motionConfig: MeroMotionConfig = MeroMotionConfig(),
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -865,7 +966,7 @@ fun MeroMayaluTheme(
         MeroThemeMode.LIGHT -> false
         MeroThemeMode.DARK -> true
     }
-    val colors = tokensFor(themeCatalog, isDark)
+    val colors = tokensFor(themeCatalog, isDark, uiStyle)
     val fontFamily = fontCatalog.fontFamily
 
     val m3Scheme = if (isDark) {
@@ -949,7 +1050,9 @@ fun MeroMayaluTheme(
 
     CompositionLocalProvider(
         LocalMeroColors provides colors,
-        LocalMeroFontFamily provides fontFamily
+        LocalMeroFontFamily provides fontFamily,
+        LocalMeroUiStyle provides uiStyle,
+        LocalMeroMotionConfig provides motionConfig
     ) {
         MaterialTheme(
             colorScheme = m3Scheme,

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -65,8 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -95,6 +94,7 @@ import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.designsystem.ProfileBannerPreset
 import com.example.core.domain.PublicProfile
 import com.example.core.localization.AppLanguage
@@ -118,6 +118,7 @@ fun ProfileScreen(
     onRemoveInterest: (String) -> Unit,
     onOpenSavedNotes: () -> Unit,
     onOpenTodos: () -> Unit = {},
+    onOpenCustomReminders: () -> Unit = {},
     onEditProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHelpSafety: () -> Unit,
@@ -299,7 +300,6 @@ fun ProfileScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
     ) {
         // Screen 5 Customizable Cover Banner + Avatar Header
         item {
@@ -310,16 +310,6 @@ fun ProfileScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0x441A0C13), colors.bg)
-                            )
-                        )
                 )
 
                 // Top-left Customize Banner pill & Top-right Settings button
@@ -332,8 +322,8 @@ fun ProfileScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = Color.Black.copy(alpha = 0.50f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(MeroRadius.pill))
@@ -352,12 +342,12 @@ fun ProfileScreen(
                             Icon(
                                 imageVector = Icons.Filled.PhotoLibrary,
                                 contentDescription = s.customizeBanner,
-                                tint = Color.White,
+                                tint = colors.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = s.customizeBanner,
-                                style = MeroType.Caption.copy(color = Color.White, fontWeight = FontWeight.Medium)
+                                style = MeroType.Caption.copy(color = colors.text, fontWeight = FontWeight.Medium)
                             )
                         }
                     }
@@ -365,8 +355,8 @@ fun ProfileScreen(
                     MeroIconButton(
                         icon = Icons.Filled.Settings,
                         contentDescription = s.settings,
-                        tint = Color.White,
-                        containerColor = Color.Black.copy(alpha = 0.45f),
+                        tint = colors.text,
+                        containerColor = colors.surface,
                         onClick = onOpenSettings,
                         testTag = "profile_top_settings_button"
                     )
@@ -669,6 +659,13 @@ fun ProfileScreen(
                     testTag = "profile_todos_row"
                 )
                 MeroListItem(
+                    title = s.customRemindersTitle,
+                    subtitle = s.customRemindersSubtitle,
+                    leadingIcon = Icons.Filled.DateRange,
+                    onClick = onOpenCustomReminders,
+                    testTag = "profile_custom_reminders_row"
+                )
+                MeroListItem(
                     title = s.editProfile,
                     leadingIcon = Icons.Filled.Edit,
                     onClick = onEditProfile,
@@ -701,7 +698,7 @@ fun ProfileScreen(
         val currentPhotos = profile?.photoDataList.orEmpty()
         ModalBottomSheet(
             onDismissRequest = { showPhotoManagerSheet = false },
-            containerColor = colors.surface
+            containerColor = meroModalContainerColor()
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -728,7 +725,8 @@ fun ProfileScreen(
                 if (avatarUploadError != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.small),
-                        color = colors.danger.copy(alpha = 0.12f),
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.danger),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -822,7 +820,8 @@ fun ProfileScreen(
                                         .align(Alignment.TopEnd)
                                         .padding(MeroSpacing.xs)
                                         .clip(RoundedCornerShape(MeroRadius.pill))
-                                        .background(colors.bg.copy(alpha = 0.85f))
+                                        .background(colors.surface)
+                                        .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.pill))
                                 ) {
                                     MeroIconButton(
                                         icon = Icons.Filled.Delete,
@@ -909,7 +908,7 @@ fun ProfileScreen(
     if (showBannerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showBannerSheet = false },
-            containerColor = colors.surface
+            containerColor = meroModalContainerColor()
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -940,7 +939,8 @@ fun ProfileScreen(
                 if (bannerUploadError != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.small),
-                        color = colors.danger.copy(alpha = 0.12f),
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.danger),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(

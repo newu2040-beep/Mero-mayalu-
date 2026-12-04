@@ -60,10 +60,17 @@ import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.PublicProfile
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
+import com.example.BuildConfig
+import com.example.core.update.GitHubReleaseInfo
+import com.example.core.update.GitHubUpdateManager
 import com.example.core.util.LocationServiceHelper
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -77,8 +84,12 @@ fun ProfileDetailSheet(
     onReport: () -> Unit,
     onBlock: () -> Unit,
     myProfile: PublicProfile? = null,
+    alreadyInterested: Boolean = false,
+    cooldownLabel: String? = null,
     onSendCompliment: ((String, String) -> Unit)? = null,
-    onOpenCompatibility: (() -> Unit)? = null
+    onOpenCompatibility: (() -> Unit)? = null,
+    hasFixedMatch: Boolean = false,
+    fixedMatchPartnerName: String = ""
 ) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
@@ -104,7 +115,7 @@ fun ProfileDetailSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -190,7 +201,8 @@ fun ProfileDetailSheet(
                 if (vibeCard != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = colors.primary.copy(alpha = 0.14f)
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.primary)
                     ) {
                         Text(
                             text = "${vibeCard.emoji} ${if (isNe) vibeCard.titleNe else vibeCard.titleEn}",
@@ -318,7 +330,40 @@ fun ProfileDetailSheet(
                 }
             }
 
-            if (canSendInterest) {
+            if (hasFixedMatch) {
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_fixed_match_notice")
+                ) {
+                    Text(
+                        text = String.format(
+                            s.fixedMatchActiveBanner,
+                            fixedMatchPartnerName.ifBlank { s.appName }
+                        ),
+                        style = MeroType.Caption.copy(color = colors.primary, fontWeight = FontWeight.Medium),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    )
+                }
+            } else if (alreadyInterested) {
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_already_interested_notice")
+                ) {
+                    Text(
+                        text = s.multipleInterestDeniedLabel,
+                        style = MeroType.Caption.copy(color = colors.textMuted, fontWeight = FontWeight.Medium),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    )
+                }
+            } else if (canSendInterest) {
                 MeroButton(
                     text = s.interested,
                     leadingIcon = Icons.Filled.Favorite,
@@ -328,6 +373,21 @@ fun ProfileDetailSheet(
                     },
                     testTag = "detail_interested_button"
                 )
+            } else if (!cooldownLabel.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_daily_cooldown_notice")
+                ) {
+                    Text(
+                        text = String.format(s.dailyInterestCooldownBanner, cooldownLabel),
+                        style = MeroType.Caption.copy(color = colors.textMuted),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    )
+                }
             }
 
             Row(
@@ -374,7 +434,7 @@ fun ReportUserDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
+        containerColor = meroModalContainerColor(),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)) {
                 Icon(imageVector = Icons.Filled.Shield, contentDescription = null, tint = colors.danger)
@@ -424,7 +484,7 @@ fun HelpSafetyDialog(language: AppLanguage, onDismiss: () -> Unit) {
     val isNe = language == AppLanguage.NEPALI
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
+        containerColor = meroModalContainerColor(),
         title = { Text(s.helpSafety, style = MeroType.Heading.copy(color = colors.text)) },
         text = {
             Text(
@@ -443,22 +503,66 @@ fun HelpSafetyDialog(language: AppLanguage, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun AboutAppDialog(language: AppLanguage, onDismiss: () -> Unit) {
+fun AboutAppDialog(
+    language: AppLanguage,
+    onDismiss: () -> Unit,
+    onCheckGithubUpdates: (() -> Unit)? = null,
+    onViewWhatsNew: (() -> Unit)? = null
+) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
     val context = LocalContext.current
     val creditUrl = "https://www.facebook.com/share/1EkV9EUs23/"
+    val versionTag = "v${BuildConfig.VERSION_NAME}"
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-        title = { Text("${s.aboutApp} · v6.0 MAX", style = MeroType.Heading.copy(color = colors.text)) },
+        containerColor = meroModalContainerColor(),
+        title = {
+            Text(
+                text = "${s.aboutApp} · $versionTag",
+                style = MeroType.Heading.copy(color = colors.text)
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
-                    text = "${s.appName} (v6.0 MAX) — ${s.tagline}",
+                    text = "${s.appName} ($versionTag · Build ${BuildConfig.VERSION_CODE}) — ${s.tagline}",
                     style = MeroType.Body.copy(color = colors.text, fontWeight = FontWeight.Bold)
                 )
                 Text(text = s.privacyNoticeSummary, style = MeroType.Body.copy(color = colors.textMuted))
+                if (onViewWhatsNew != null) {
+                    MeroSecondaryButton(
+                        text = s.viewWhatsNewButton,
+                        onClick = {
+                            onDismiss()
+                            onViewWhatsNew()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "about_whats_new_button"
+                    )
+                }
+                MeroSecondaryButton(
+                    text = s.checkGithubUpdateButton,
+                    leadingIcon = Icons.Filled.Refresh,
+                    onClick = {
+                        onCheckGithubUpdates?.invoke()
+                            ?: GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "about_check_github_update_button"
+                )
+                MeroSecondaryButton(
+                    text = s.downloadLatestGithubButton,
+                    leadingIcon = Icons.Filled.Download,
+                    onClick = {
+                        GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "about_download_latest_apk_button"
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
@@ -501,6 +605,106 @@ fun AboutAppDialog(language: AppLanguage, onDismiss: () -> Unit) {
 }
 
 @Composable
+fun GitHubUpdateDialog(
+    release: GitHubReleaseInfo,
+    language: AppLanguage,
+    onDownloadLatest: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMeroColors.current
+    val s = AppStrings.forLanguage(language)
+    val isNe = language == AppLanguage.NEPALI
+    val sizeLabel = if (release.apkSizeBytes > 0L) {
+        val mb = release.apkSizeBytes / (1024.0 * 1024.0)
+        String.format("%.1f MB", mb)
+    } else null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = meroModalContainerColor(),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = s.updateAvailableTitle,
+                    style = MeroType.Heading.copy(color = colors.text)
+                )
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    ) {
+                        Text(
+                            text = if (isNe) {
+                                "तपाईंको संस्करण: v${release.currentVersionLabel} → नवीनतम: ${release.latestVersionLabel}"
+                            } else {
+                                "Installed: v${release.currentVersionLabel} → Latest: ${release.latestVersionLabel}"
+                            },
+                            style = MeroType.Body.copy(color = colors.text, fontWeight = FontWeight.Bold)
+                        )
+                        if (sizeLabel != null) {
+                            Text(
+                                text = if (isNe) "APK आकार: $sizeLabel" else "APK Size: $sizeLabel",
+                                style = MeroType.Caption.copy(color = colors.textMuted)
+                            )
+                        }
+                    }
+                }
+                if (release.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = release.releaseNotes.take(600),
+                        style = MeroType.Caption.copy(color = colors.textMuted)
+                    )
+                }
+                MeroSecondaryButton(
+                    text = if (isNe) "GitHub रिलीज पेज खोल्नुहोस्" else "Open GitHub Releases Page",
+                    leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+                    onClick = onOpenReleasesPage,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "github_update_open_releases"
+                )
+            }
+        },
+        confirmButton = {
+            MeroButton(
+                text = s.downloadLatestGithubButton,
+                leadingIcon = Icons.Filled.Download,
+                onClick = onDownloadLatest,
+                testTag = "github_update_download_button"
+            )
+        },
+        dismissButton = {
+            MeroSecondaryButton(
+                text = s.cancel,
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "github_update_dismiss_button"
+            )
+        }
+    )
+}
+
+@Composable
 fun SearchByIdDialog(
     language: AppLanguage,
     onDismiss: () -> Unit,
@@ -516,7 +720,7 @@ fun SearchByIdDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isSearching) onDismiss() },
-        containerColor = colors.surface,
+        containerColor = meroModalContainerColor(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -616,7 +820,7 @@ fun FirstDayCommunityDisclaimerDialog(
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        containerColor = colors.surface,
+        containerColor = meroModalContainerColor(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

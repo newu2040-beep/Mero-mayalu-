@@ -1,11 +1,13 @@
 package com.example.feature.discovery
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,12 +66,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.LocalMeroColors
+import com.example.core.designsystem.LocalMeroMotionConfig
 import com.example.core.designsystem.MeroAvatarImage
 import com.example.core.designsystem.MeroButton
 import com.example.core.designsystem.MeroCard
@@ -96,6 +102,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Search
 import com.example.core.util.LocationServiceHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun DiscoveryScreen(
@@ -119,17 +128,72 @@ fun DiscoveryScreen(
     onOpenLocationPrivacy: () -> Unit = {},
     onOpenVibeCheck: () -> Unit = {},
     onOpenCompatibility: (PublicProfile) -> Unit = {},
-    onOpenSearchById: () -> Unit = {}
+    onOpenSearchById: () -> Unit = {},
+    alreadyInterestedUids: Set<String> = emptySet(),
+    dailyCooldownLabel: String? = null,
+    hasFixedMatch: Boolean = false,
+    fixedMatchPartnerName: String = "",
+    onOpenActiveMatchChat: () -> Unit = {},
+    homepageWallpaperPath: String = ""
 ) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
     val isNe = language == AppLanguage.NEPALI
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-    ) {
+    val wallpaperBitmap by produceState<Bitmap?>(initialValue = null, key1 = homepageWallpaperPath) {
+        value = if (homepageWallpaperPath.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(homepageWallpaperPath)
+                    if (!f.exists() || f.length() <= 0L) return@runCatching null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.absolutePath, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    var sample = 1
+                    while (maxDim / sample > 2048) sample *= 2
+                    BitmapFactory.decodeFile(
+                        f.absolutePath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
+                }.getOrNull()
+            }
+        } else null
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val wp = wallpaperBitmap
+        if (wp != null) {
+            Image(
+                bitmap = remember(wp) { wp.asImageBitmap() },
+                contentDescription = s.homepageWallpaperTitle,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("discovery_custom_wallpaper")
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colors.bg.copy(alpha = 0.56f),
+                                colors.bg.copy(alpha = 0.24f),
+                                colors.bg.copy(alpha = 0.42f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+        ) {
         MeroTopBar(
             title = s.appName,
             showLogo = true,
@@ -244,10 +308,15 @@ fun DiscoveryScreen(
         }
 
         AnimatedVisibility(
-            visible = hasPendingOutgoing,
+            visible = !hasFixedMatch && (hasPendingOutgoing || !dailyCooldownLabel.isNullOrBlank()),
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            val bannerText = when {
+                hasPendingOutgoing -> s.activeRequestBanner
+                !dailyCooldownLabel.isNullOrBlank() -> String.format(s.dailyInterestCooldownBanner, dailyCooldownLabel)
+                else -> ""
+            }
             Surface(
                 shape = RoundedCornerShape(MeroRadius.small),
                 color = colors.surface2,
@@ -256,9 +325,10 @@ fun DiscoveryScreen(
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .padding(horizontal = MeroSpacing.lg, vertical = MeroSpacing.xs)
+                    .testTag("discovery_interest_quota_banner")
             ) {
                 Text(
-                    text = s.activeRequestBanner,
+                    text = bannerText,
                     style = MeroType.Caption.copy(color = colors.text),
                     modifier = Modifier.padding(MeroSpacing.md)
                 )
@@ -314,11 +384,13 @@ fun DiscoveryScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(profiles, key = { it.uid }) { profile ->
+                            val isAlreadyInterested = profile.uid in alreadyInterestedUids
                             DiscoveryProfileCard(
                                 profile = profile,
                                 myProfile = myProfile,
                                 language = language,
-                                canSendInterest = !hasPendingOutgoing,
+                                canSendInterest = !hasFixedMatch && !hasPendingOutgoing && dailyCooldownLabel.isNullOrBlank() && !isAlreadyInterested,
+                                alreadyInterested = isAlreadyInterested,
                                 onViewProfile = { onViewProfile(profile) },
                                 onOpenCompatibility = { onOpenCompatibility(profile) },
                                 onNotInterested = { onNotInterested(profile) },
@@ -332,6 +404,7 @@ fun DiscoveryScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -342,6 +415,7 @@ private fun DiscoveryProfileCard(
     myProfile: PublicProfile?,
     language: AppLanguage,
     canSendInterest: Boolean,
+    alreadyInterested: Boolean = false,
     onViewProfile: () -> Unit,
     onOpenCompatibility: () -> Unit,
     onNotInterested: () -> Unit,
@@ -382,131 +456,126 @@ private fun DiscoveryProfileCard(
         LocationServiceHelper.formatPresenceLabel(profile, isNe)
     }
 
+    val motion = LocalMeroMotionConfig.current
     MeroCard(
         contentPadding = MeroSpacing.md,
         modifier = modifier
-            .animateContentSize(tween(200))
+            .animateContentSize(motion.smoothTween(motion.shortDurationMs))
             .testTag("discovery_card_${profile.uid}")
     ) {
-        // Photo Hero Box matching Screen 2 card layout
-        Box(
+        // Photo Hero Section with solid opaque header & info footer
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.84f)
                 .clip(RoundedCornerShape(MeroRadius.card))
-                .clickable {
-                    if (photos.size > 1) {
-                        photoIndex = (photoIndex + 1) % photos.size
-                    } else {
-                        onViewProfile()
-                    }
-                }
+                .background(Color(0xFF1A0C13))
         ) {
-            MeroPhotoBox(
-                photoData = activePhoto,
-                contentDescription = profile.displayName,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Bottom gradient scrim for text legibility
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xD91A0C13))
-                        )
-                    )
-            )
-
-            // Top-left Mayalu Compatibility Pill
-            if (compatibilityPct != null) {
-                Surface(
-                    shape = RoundedCornerShape(MeroRadius.pill),
-                    color = colors.primary.copy(alpha = 0.92f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(MeroSpacing.sm)
-                        .clip(RoundedCornerShape(MeroRadius.pill))
-                        .clickable(onClick = onOpenCompatibility)
-                        .testTag("compatibility_badge_${profile.uid}")
-                ) {
-                    Text(
-                        text = if (isNe) "❤️ $compatibilityPct% मिल्ने" else "❤️ $compatibilityPct% Match",
-                        style = MeroType.Caption.copy(color = colors.onPrimary, fontWeight = FontWeight.Bold),
-                        modifier = Modifier.padding(horizontal = MeroSpacing.md, vertical = MeroSpacing.xs)
-                    )
-                }
-            }
-
-            // Top right controls: photo counter pill + overflow menu
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(MeroSpacing.sm)
+                    .aspectRatio(0.95f)
+                    .clickable {
+                        if (photos.size > 1) {
+                            photoIndex = (photoIndex + 1) % photos.size
+                        } else {
+                            onViewProfile()
+                        }
+                    }
             ) {
-                if (photos.size > 1) {
+                MeroPhotoBox(
+                    photoData = activePhoto,
+                    contentDescription = profile.displayName,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Top-left Mayalu Compatibility Pill
+                if (compatibilityPct != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = Color.Black.copy(alpha = 0.55f)
+                        color = colors.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(MeroSpacing.sm)
+                            .clip(RoundedCornerShape(MeroRadius.pill))
+                            .clickable(onClick = onOpenCompatibility)
+                            .testTag("compatibility_badge_${profile.uid}")
                     ) {
                         Text(
-                            text = "${photoIndex + 1}/${photos.size}",
-                            style = MeroType.Caption.copy(color = Color.White),
-                            modifier = Modifier.padding(horizontal = MeroSpacing.sm, vertical = MeroSpacing.xs)
+                            text = if (isNe) "❤️ $compatibilityPct% मिल्ने" else "❤️ $compatibilityPct% Match",
+                            style = MeroType.Caption.copy(color = colors.onPrimary, fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = MeroSpacing.md, vertical = MeroSpacing.xs)
                         )
                     }
                 }
-                Box {
-                    MeroIconButton(
-                        icon = Icons.Filled.MoreVert,
-                        contentDescription = s.reportUser,
-                        tint = Color.White,
-                        containerColor = Color.Black.copy(alpha = 0.45f),
-                        onClick = { menuExpanded = true },
-                        testTag = "card_menu_${profile.uid}"
-                    )
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(s.viewProfile, style = MeroType.Body) },
-                            onClick = { menuExpanded = false; onViewProfile() }
+
+                // Top right controls: photo counter pill + overflow menu
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(MeroSpacing.sm)
+                ) {
+                    if (photos.size > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(MeroRadius.pill),
+                            color = Color(0xFF1A0C13),
+                            border = BorderStroke(1.dp, Color(0xFF4B283A))
+                        ) {
+                            Text(
+                                text = "${photoIndex + 1}/${photos.size}",
+                                style = MeroType.Caption.copy(color = Color.White),
+                                modifier = Modifier.padding(horizontal = MeroSpacing.sm, vertical = MeroSpacing.xs)
+                            )
+                        }
+                    }
+                    Box {
+                        MeroIconButton(
+                            icon = Icons.Filled.MoreVert,
+                            contentDescription = s.reportUser,
+                            tint = Color.White,
+                            containerColor = Color(0xFF1A0C13),
+                            onClick = { menuExpanded = true },
+                            testTag = "card_menu_${profile.uid}"
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isNe) "मायालु अनुकूलता हेर्नुहोस्" else "Mayalu Compatibility",
-                                    style = MeroType.Body
-                                )
-                            },
-                            onClick = { menuExpanded = false; onOpenCompatibility() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(s.reportUser, style = MeroType.Body) },
-                            onClick = { menuExpanded = false; onReport() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(s.blockUser, style = MeroType.Body.copy(color = colors.danger)) },
-                            onClick = { menuExpanded = false; onBlock() }
-                        )
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(s.viewProfile, style = MeroType.Body) },
+                                onClick = { menuExpanded = false; onViewProfile() }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isNe) "मायालु अनुकूलता हेर्नुहोस्" else "Mayalu Compatibility",
+                                        style = MeroType.Body
+                                    )
+                                },
+                                onClick = { menuExpanded = false; onOpenCompatibility() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.reportUser, style = MeroType.Body) },
+                                onClick = { menuExpanded = false; onReport() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.blockUser, style = MeroType.Body.copy(color = colors.danger)) },
+                                onClick = { menuExpanded = false; onBlock() }
+                            )
+                        }
                     }
                 }
             }
 
-            // Overlay Name, Age, Location + Approximate Distance, Badge & Bio
+            // Solid Info Footer: Name, Age, Location + Approximate Distance, Badge & Bio
             Column(
                 verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(MeroSpacing.md)
+                    .background(Color(0xFF1A0C13))
                     .clickable(onClick = onViewProfile)
+                    .padding(MeroSpacing.md)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -558,7 +627,7 @@ private fun DiscoveryProfileCard(
                 if (profile.bio.isNotBlank()) {
                     Text(
                         text = profile.bio,
-                        style = MeroType.Body.copy(color = Color.White.copy(alpha = 0.94f)),
+                        style = MeroType.Body.copy(color = Color.White),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -576,7 +645,8 @@ private fun DiscoveryProfileCard(
                 if (vibeCard != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = colors.primary.copy(alpha = 0.14f)
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.primary)
                     ) {
                         Text(
                             text = "${vibeCard.emoji} ${if (isNe) vibeCard.titleNe else vibeCard.titleEn}",
@@ -662,7 +732,7 @@ private fun DiscoveryProfileCard(
             ) {
                 MeroIconButton(
                     icon = Icons.Filled.Favorite,
-                    contentDescription = s.interested,
+                    contentDescription = if (alreadyInterested) s.multipleInterestDeniedLabel else s.interested,
                     tint = if (canSendInterest) colors.onPrimary else colors.textMuted,
                     containerColor = if (canSendInterest) colors.primary else colors.surface2,
                     enabled = canSendInterest,
@@ -670,11 +740,13 @@ private fun DiscoveryProfileCard(
                     testTag = "interested_${profile.uid}"
                 )
                 Text(
-                    text = s.interested,
+                    text = if (alreadyInterested) s.multipleInterestDeniedLabel else s.interested,
                     style = MeroType.Caption.copy(
                         color = if (canSendInterest) colors.primary else colors.textMuted,
                         fontWeight = FontWeight.Medium
-                    )
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

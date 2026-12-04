@@ -86,6 +86,7 @@ import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.Conversation
 import com.example.core.domain.HangoutItinerary
 import com.example.core.domain.HangoutStop
@@ -184,7 +185,7 @@ fun HangoutPlannerModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -691,7 +692,8 @@ private fun ItineraryResultSection(
         ) {
             Surface(
                 shape = RoundedCornerShape(MeroRadius.pill),
-                color = colors.primary.copy(alpha = 0.12f)
+                color = colors.surface2,
+                border = BorderStroke(1.dp, colors.primary)
             ) {
                 Text(
                     text = if (isNe) "✨ Gemini AI ले प्रत्यक्ष स्थान विवरण परिष्कृत गर्दैछ..."
@@ -772,7 +774,8 @@ private fun ItineraryResultSection(
             plan.placesToAvoid.forEach { avoid ->
                 Surface(
                     shape = RoundedCornerShape(MeroRadius.small),
-                    color = colors.danger.copy(alpha = 0.10f),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.danger),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(

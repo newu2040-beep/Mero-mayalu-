@@ -32,13 +32,15 @@ abstract class FirestoreEmulatorTestBase {
 
     @Before
     open fun setUpFirebase() {
-        val emulatorRunning = runCatching {
-            java.net.Socket().use { socket ->
-                socket.connect(java.net.InetSocketAddress(EMULATOR_HOST, FIRESTORE_PORT), 350)
-                true
-            }
-        }.getOrDefault(false)
-        org.junit.Assume.assumeTrue("Skipping emulator-backed test because Firestore emulator is not running", emulatorRunning)
+        val emulatorRunning = listOf(FIRESTORE_PORT, AUTH_PORT).all { port ->
+            runCatching {
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress(EMULATOR_HOST, port), 500)
+                    true
+                }
+            }.getOrDefault(false)
+        }
+        org.junit.Assume.assumeTrue("Skipping emulator-backed test because Firestore/Auth emulators are not running", emulatorRunning)
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val resId = context.resources.getIdentifier("firestore_database_id", "string", context.packageName)

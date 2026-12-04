@@ -175,6 +175,101 @@ object MeroNotificationHelper {
     }
 
     @SuppressLint("MissingPermission")
+    fun showDisappearingMediaExpiredNotification(
+        context: Context,
+        expiredCount: Int,
+        isNepali: Boolean
+    ) {
+        if (expiredCount <= 0) return
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val title = if (isNepali) {
+            "अस्थायी मिडिया स्वतः हटाइयो"
+        } else {
+            "Disappearing Media Expired"
+        }
+        val body = if (isNepali) {
+            "$expiredCount अस्थायी फोटो/भिडियो समय समाप्त भएकाले च्याट र सर्भरबाट सुरक्षित रूपमा हटाइयो। पहिले नै फोनमा डाउनलोड गरिएका प्रतिलिपि भने डिलिट हुँदैनन्।"
+        } else {
+            "$expiredCount disappearing photo/video item(s) expired and were removed from chat & cloud storage. Copies previously downloaded by a recipient remain on their device."
+        }
+        postNotification(
+            context = context,
+            channelId = CHANNEL_MESSAGES,
+            notificationId = 3400,
+            title = title,
+            body = body
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showCustomEventReminderNotification(
+        context: Context,
+        reminderId: String,
+        titleText: String,
+        notes: String,
+        category: String,
+        isNepali: Boolean,
+        quietHoursEnabled: Boolean,
+        ringtoneId: String = "kathmandu_bell",
+        customRingtoneUri: String = ""
+    ) {
+        if (quietHoursEnabled && isInQuietHours()) return
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val title = if (isNepali) {
+            "⏰ कार्यक्रम रिमाइन्डर: $titleText"
+        } else {
+            "⏰ Event Reminder: $titleText"
+        }
+        val body = buildString {
+            append("[$category] ")
+            if (notes.isNotBlank()) append(notes)
+            else append(if (isNepali) "तपाईंको निर्धारित समय भयो।" else "Your scheduled reminder time has arrived.")
+        }
+        postNotification(
+            context = context,
+            channelId = CHANNEL_REMINDERS,
+            notificationId = 3600 + (reminderId.hashCode() and 0xFF),
+            title = title,
+            body = body
+        )
+        MeroSoundAndHapticHelper.playOneShotTone(context, "notification", ringtoneId, customRingtoneUri)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showScheduledMessageSentNotification(
+        context: Context,
+        partnerName: String,
+        preview: String,
+        isNepali: Boolean,
+        quietHoursEnabled: Boolean,
+        ringtoneId: String = "lotus_chime",
+        customRingtoneUri: String = ""
+    ) {
+        if (quietHoursEnabled && isInQuietHours()) return
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val title = if (isNepali) {
+            "🕒 तालिकाबद्ध सन्देश पठाइयो ($partnerName)"
+        } else {
+            "🕒 Scheduled Message Sent to $partnerName"
+        }
+        val body = preview.ifBlank { if (isNepali) "तपाईंको सन्देश स्वतः पठाइयो।" else "Your scheduled message was delivered automatically." }
+        postNotification(
+            context = context,
+            channelId = CHANNEL_MESSAGES,
+            notificationId = 3700 + (partnerName.hashCode() and 0xFF),
+            title = title,
+            body = body
+        )
+        MeroSoundAndHapticHelper.playOneShotTone(context, "message", ringtoneId, customRingtoneUri)
+    }
+
+    @SuppressLint("MissingPermission")
     private fun postNotification(
         context: Context,
         channelId: String,

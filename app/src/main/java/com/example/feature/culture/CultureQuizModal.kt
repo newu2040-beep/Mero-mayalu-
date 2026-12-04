@@ -51,6 +51,7 @@ import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
 
@@ -293,7 +294,7 @@ fun CultureQuizSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -449,8 +450,8 @@ fun CultureQuizSheet(
                         val isPicked = selectedAnswer == idx
                         val bgColor = when {
                             !answered -> colors.surface2
-                            isCorrect -> colors.success.copy(alpha = 0.16f)
-                            isPicked && !isCorrect -> colors.danger.copy(alpha = 0.16f)
+                            isCorrect -> colors.surface
+                            isPicked && !isCorrect -> colors.surface
                             else -> colors.surface2
                         }
                         val borderColor = when {

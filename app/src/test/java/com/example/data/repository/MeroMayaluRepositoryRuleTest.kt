@@ -83,15 +83,17 @@ class MeroMayaluRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         assertTrue(reqId.isNotBlank())
 
-        // Second request while pending MUST fail with PERMISSION_DENIED
+        // Second request while pending/quota-locked MUST fail (either client pre-check or Firestore PERMISSION_DENIED)
         try {
             withTimeout(TIMEOUT_MS) {
                 repo.sendInterestRequest(malePublic, female2Public)
             }
             fail("Expected second outgoing request while pending to fail")
         } catch (e: Exception) {
-            val ffe = e.unwrapFirestoreException() ?: throw e
-            assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, ffe.code)
+            val ffe = e.unwrapFirestoreException()
+            val isExpectedGuard = (e is IllegalStateException && (e.message?.contains("Daily limit") == true || e.message?.contains("Fixed Match") == true)) ||
+                ffe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            assertTrue("Unexpected error for second outgoing request: $e", isExpectedGuard)
         }
 
         // Female sees incoming request and approves it
@@ -119,7 +121,12 @@ class MeroMayaluRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         assertEquals("Namaste Rohan!", messages.first().text)
 
-        // Blocking immediately stops messaging
+        // Turning off Fixed Match in Settings clears male's matchLock/active, then blocking female (who still has matchLock or even without lock) MUST succeed cleanly
+        withTimeout(TIMEOUT_MS) {
+            repo.syncOwnMatchLock(enabled = false, activeConnection = null, partnerName = "")
+        }
+
+        // Blocking immediately stops messaging and never fails with PERMISSION_DENIED
         withTimeout(TIMEOUT_MS) {
             repo.blockUser(femaleUid)
         }

@@ -85,6 +85,7 @@ import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroTopBar
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.Conversation
 import com.example.core.domain.InterestRequest
 import com.example.core.domain.InviteCodeRecord
@@ -117,7 +118,10 @@ fun LikesConnectionsScreen(
     onShowToast: (String) -> Unit,
     observePublicProfile: ((String) -> Flow<PublicProfile?>)? = null,
     onOpenSearchById: () -> Unit = {},
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    hasFixedMatch: Boolean = false,
+    fixedMatchPartnerName: String = "",
+    onOpenActiveMatchChat: () -> Unit = {}
 ) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
@@ -128,7 +132,6 @@ fun LikesConnectionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
     ) {
         MeroTopBar(
             title = s.navLikes,
@@ -151,6 +154,43 @@ fun LikesConnectionsScreen(
                 )
             }
         )
+
+        if (hasFixedMatch) {
+            Surface(
+                shape = RoundedCornerShape(MeroRadius.card),
+                color = colors.surface2,
+                border = BorderStroke(1.dp, colors.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .padding(horizontal = MeroSpacing.lg, vertical = MeroSpacing.xs)
+                    .testTag("likes_fixed_match_banner")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                    modifier = Modifier.padding(MeroSpacing.md)
+                ) {
+                    Text(
+                        text = s.fixedMatchTitle,
+                        style = MeroType.Heading.copy(color = colors.primary)
+                    )
+                    Text(
+                        text = String.format(
+                            s.fixedMatchActiveBanner,
+                            fixedMatchPartnerName.ifBlank { if (isNe) "तपाईंको जोडी" else "your match" }
+                        ),
+                        style = MeroType.Caption.copy(color = colors.text)
+                    )
+                    MeroSecondaryButton(
+                        text = s.openActiveChatButton,
+                        onClick = onOpenActiveMatchChat,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "likes_open_active_chat_button"
+                    )
+                }
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(MeroRadius.card),
@@ -248,6 +288,7 @@ fun LikesConnectionsScreen(
                     state = incomingState,
                     language = language,
                     isBusy = isBusy,
+                    hasFixedMatch = hasFixedMatch,
                     observePublicProfile = observePublicProfile,
                     onApprove = onApprove,
                     onDecline = onDecline,
@@ -280,6 +321,7 @@ fun LikesConnectionsScreen(
             language = language,
             myInviteCode = myInviteCode,
             isBusy = isBusy,
+            hasFixedMatch = hasFixedMatch,
             onDismiss = { showInviteSheet = false },
             onGenerateInviteCode = onGenerateInviteCode,
             onRedeemInviteCode = { code ->
@@ -293,7 +335,7 @@ fun LikesConnectionsScreen(
         val (partnerName, convId) = celebrationPair
         AlertDialog(
             onDismissRequest = onDismissCelebration,
-            containerColor = colors.surface,
+            containerColor = meroModalContainerColor(),
             title = {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -357,6 +399,7 @@ private fun SecretInviteSheet(
     language: AppLanguage,
     myInviteCode: InviteCodeRecord?,
     isBusy: Boolean,
+    hasFixedMatch: Boolean = false,
     onDismiss: () -> Unit,
     onGenerateInviteCode: () -> Unit,
     onRedeemInviteCode: (String) -> Unit,
@@ -372,7 +415,7 @@ private fun SecretInviteSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -501,10 +544,25 @@ private fun SecretInviteSheet(
                 placeholder = if (isNe) "जस्तै: MM8K4P2X" else "e.g., MM8K4P2X",
                 testTag = "redeem_invite_code_input"
             )
+            if (hasFixedMatch) {
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.primary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isNe) "फिक्स म्याच सक्रिय भएकोले अहिले नयाँ कोड पठाउन मिल्दैन।"
+                        else "Fixed Match is active — unmatch first before sending a request via invite code.",
+                        style = MeroType.Caption.copy(color = colors.text),
+                        modifier = Modifier.padding(MeroSpacing.sm)
+                    )
+                }
+            }
             MeroButton(
                 text = if (isNe) "कोडबाट अनुरोध पठाउनुहोस्" else "Send Request with Code",
                 leadingIcon = Icons.Filled.Favorite,
-                enabled = partnerCodeInput.trim().length >= 6 && !isBusy,
+                enabled = !hasFixedMatch && partnerCodeInput.trim().length >= 6 && !isBusy,
                 isLoading = isBusy,
                 onClick = { onRedeemInviteCode(partnerCodeInput.trim()) },
                 testTag = "redeem_invite_code_button"
@@ -519,6 +577,7 @@ private fun IncomingTabContent(
     state: UiState<List<InterestRequest>>,
     language: AppLanguage,
     isBusy: Boolean,
+    hasFixedMatch: Boolean = false,
     observePublicProfile: ((String) -> Flow<PublicProfile?>)?,
     onApprove: (InterestRequest) -> Unit,
     onDecline: (String) -> Unit,
@@ -617,7 +676,7 @@ private fun IncomingTabContent(
                                 MeroButton(
                                     text = s.approve,
                                     leadingIcon = Icons.Filled.Check,
-                                    enabled = !isBusy,
+                                    enabled = !isBusy && !hasFixedMatch,
                                     onClick = { onApprove(req) },
                                     modifier = Modifier.weight(1f),
                                     testTag = "approve_request_${req.id}"

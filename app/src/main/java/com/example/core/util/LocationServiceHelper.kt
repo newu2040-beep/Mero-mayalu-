@@ -238,6 +238,16 @@ object LocationServiceHelper {
      * Rounds coordinates to 2 decimal places (~1.1 km resolution) so exact home/street
      * coordinates are NEVER stored or exposed.
      */
+    @Volatile
+    private var cachedCoarseLocation: CoarseDeviceLocation? = null
+
+    @Volatile
+    private var cachedCoarseLocationAtMs: Long = 0L
+
+    private const val LOCATION_CACHE_TTL_MS = 120_000L
+    private const val FRESH_FIX_MAX_AGE_MS = 5 * 60_000L
+    private const val ACTIVE_LOCATION_TIMEOUT_MS = 2_400L
+
     fun roundToCoarsePrivacyGrid(value: Double): Double {
         return (value * 100.0).roundToInt() / 100.0
     }
@@ -245,27 +255,39 @@ object LocationServiceHelper {
     @SuppressLint("MissingPermission")
     suspend fun fetchCoarseDeviceLocation(context: Context): CoarseDeviceLocation? {
         if (!hasLocationPermission(context)) return null
+        val now = System.currentTimeMillis()
+        val cached = cachedCoarseLocation
+        if (cached != null && (now - cachedCoarseLocationAtMs) in 0L..LOCATION_CACHE_TTL_MS) {
+            return cached
+        }
 
-        val fusedPoint: Pair<Double, Double>? = withTimeoutOrNull(8_000L) {
+        val appCtx = context.applicationContext
+        // 1. Check OS LocationManager cached fixes first (0-5ms, zero wakeups)
+        val systemLastCoords: Pair<Double, Double>? = runCatching {
+            val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val candidates = listOfNotNull(
+                runCatching { lm?.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull(),
+                runCatching { lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull(),
+                runCatching { lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
+                runCatching { lm?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER) }.getOrNull()
+            )
+            val freshest = candidates.maxByOrNull { it.time }
+            if (freshest != null && (now - freshest.time) in 0L..FRESH_FIX_MAX_AGE_MS) {
+                freshest.latitude to freshest.longitude
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        // 2. Race Fused lastLocation quickly (<400ms) if OS providers had no recent fix
+        val fusedLastCoords: Pair<Double, Double>? = systemLastCoords ?: withTimeoutOrNull(450L) {
             suspendCancellableCoroutine { cont ->
                 try {
-                    val client = LocationServices.getFusedLocationProviderClient(context)
-                    val cts = CancellationTokenSource()
-                    cont.invokeOnCancellation { cts.cancel() }
-                    client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                        .addOnSuccessListener { loc ->
-                            if (loc != null) {
-                                cont.resume(loc.latitude to loc.longitude)
-                            } else {
-                                client.lastLocation
-                                    .addOnSuccessListener { last ->
-                                        if (cont.isActive) {
-                                            cont.resume(if (last != null) last.latitude to last.longitude else null)
-                                        }
-                                    }
-                                    .addOnFailureListener {
-                                        if (cont.isActive) cont.resume(null)
-                                    }
+                    val client = LocationServices.getFusedLocationProviderClient(appCtx)
+                    client.lastLocation
+                        .addOnSuccessListener { last ->
+                            if (cont.isActive) {
+                                cont.resume(if (last != null) last.latitude to last.longitude else null)
                             }
                         }
                         .addOnFailureListener {
@@ -277,8 +299,31 @@ object LocationServiceHelper {
             }
         }
 
-        val rawCoords = fusedPoint ?: runCatching {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        // 3. Only request an active balanced-power fix if no cached/last fix exists, with fast 2.4s timeout
+        val fusedActiveCoords: Pair<Double, Double>? = fusedLastCoords ?: withTimeoutOrNull(ACTIVE_LOCATION_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    val client = LocationServices.getFusedLocationProviderClient(appCtx)
+                    val cts = CancellationTokenSource()
+                    cont.invokeOnCancellation { cts.cancel() }
+                    client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                        .addOnSuccessListener { loc ->
+                            if (cont.isActive) {
+                                cont.resume(if (loc != null) loc.latitude to loc.longitude else null)
+                            }
+                        }
+                        .addOnFailureListener {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+
+        // 4. Final fallback to any available passive/network location even if older than 5 min
+        val rawCoords = fusedActiveCoords ?: runCatching {
+            val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             val netLoc = lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 ?: lm?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
             if (netLoc != null) netLoc.latitude to netLoc.longitude else null
@@ -299,7 +344,10 @@ object LocationServiceHelper {
             coarseLat = coarseLat,
             coarseLng = coarseLng,
             matchedCity = nearestCity
-        )
+        ).also {
+            cachedCoarseLocation = it
+            cachedCoarseLocationAtMs = System.currentTimeMillis()
+        }
     }
 
     fun findNearestNepaliCity(lat: Double, lng: Double): NepaliCityLocation {

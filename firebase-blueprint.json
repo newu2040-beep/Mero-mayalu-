@@ -22,8 +22,13 @@
         "discreetNotifications": { "type": "boolean", "description": "Discreet lock-screen preview toggle" },
         "quietHoursEnabled": { "type": "boolean", "description": "Quiet hours toggle" },
         "showOnlineStatus": { "type": "boolean", "description": "Real-time online presence sharing toggle" },
+        "disappearingMediaDurationSec": { "type": "integer", "description": "Default disappearing media duration in seconds (0 = Never)" },
+        "autoAcceptInterests": { "type": "boolean", "description": "Optional auto-accept incoming interest requests" },
+        "callAutoApproveEnabled": { "type": "boolean", "description": "Optional auto-approve incoming/outgoing voice calls after custom delay" },
+        "callAutoApproveDelaySec": { "type": "integer", "description": "Custom delay in seconds before auto-approving call" },
         "visibility": { "type": "string", "enum": ["visible", "paused"], "description": "Discovery visibility" },
         "activeOutgoingRequestId": { "type": "string", "description": "ID of single active outgoing interest request or empty string" },
+        "lastInterestSentAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the latest outgoing interest request for 24-hour daily quota enforcement" },
         "moderationStatus": { "type": "string", "enum": ["active", "restricted", "suspended"], "description": "Account moderation status" },
         "acceptedTermsAt": { "type": "string", "format": "date-time", "description": "Server timestamp of Terms acceptance" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
@@ -223,7 +228,7 @@
         "userBName": { "type": "string" },
         "userBPhoto": { "type": "string" },
         "connectionId": { "type": "string" },
-        "status": { "type": "string", "enum": ["ACTIVE", "MUTED", "BLOCKED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "MUTED", "BLOCKED", "ENDED"] },
         "lastMessageText": { "type": "string" },
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -245,8 +250,22 @@
         "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "VIDEO"] },
         "text": { "type": "string" },
         "mediaData": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "mediaStoragePath": { "type": "string" },
+        "thumbnailData": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "thumbnailStoragePath": { "type": "string" },
+        "mediaWidth": { "type": "integer" },
+        "mediaHeight": { "type": "integer" },
+        "mediaDurationMs": { "type": "integer" },
+        "mediaMimeType": { "type": "string" },
+        "mediaSizeBytes": { "type": "integer" },
+        "mediaFileName": { "type": "string" },
         "audioDurationSec": { "type": "integer" },
         "waveform": { "type": "array" },
+        "disappearingDurationSec": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "expired": { "type": "boolean" },
         "moderationStatus": { "type": "string", "enum": ["active", "flagged", "removed"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -282,6 +301,11 @@
         "calleePhoto": { "type": "string" },
         "memberUids": { "type": "array" },
         "status": { "type": "string", "enum": ["RINGING", "ACCEPTED", "DECLINED", "ENDED", "MISSED", "BUSY"] },
+        "callerApproved": { "type": "boolean" },
+        "calleeApproved": { "type": "boolean" },
+        "autoApproveEnabled": { "type": "boolean" },
+        "autoApproveDelaySec": { "type": "integer" },
+        "autoApproveAtMs": { "type": "integer" },
         "callerAudioChunk": { "type": "string" },
         "calleeAudioChunk": { "type": "string" },
         "callerSeq": { "type": "integer" },
@@ -290,6 +314,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "callerUid", "callerName", "callerPhoto", "calleeUid", "calleeName", "calleePhoto", "memberUids", "status", "callerAudioChunk", "calleeAudioChunk", "callerSeq", "calleeSeq", "createdAt", "updatedAt"]
+    },
+    "ActiveMatchLock": {
+      "title": "ActiveMatchLock",
+      "description": "Fixed match lock blocking additional outgoing or incoming interest requests while active.",
+      "type": "object",
+      "properties": {
+        "partnerUid": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "connectionId": { "type": "string" },
+        "sourceRequestId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partnerUid", "partnerName", "conversationId", "connectionId", "sourceRequestId", "createdAt"]
+    },
+    "ScheduledMessage": {
+      "title": "ScheduledMessage",
+      "description": "Scheduled chat message queued for automatic delivery at a custom future time.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "partnerUid": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "text": { "type": "string" },
+        "scheduledForMs": { "type": "integer" },
+        "delayLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "SENT", "CANCELLED", "FAILED"] },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "sentAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "partnerUid", "partnerName", "text", "scheduledForMs", "delayLabel", "status", "createdAt"]
+    },
+    "CustomEventReminder": {
+      "title": "CustomEventReminder",
+      "description": "Owner-only custom event reminder with scheduled notification time.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "category": { "type": "string" },
+        "remindAtMs": { "type": "integer" },
+        "triggered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "notes", "category", "remindAtMs", "triggered", "createdAt"]
     },
     "MeetupInvitation": {
       "title": "MeetupInvitation",
@@ -362,6 +432,17 @@
       },
       "required": ["targetUid", "createdAt"]
     },
+    "SentInterestTarget": {
+      "title": "SentInterestTarget",
+      "description": "Immutable per-profile interest lock preventing multiple interests to the same profile.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string" },
+        "requestId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "requestId", "createdAt"]
+    },
     "InviteCode": {
       "title": "InviteCode",
       "description": "Secret invite code generated by a member so their favorite person can join and connect directly.",
@@ -388,6 +469,10 @@
       "schema": { "$ref": "#/entities/DismissedProfile" },
       "description": "Profiles dismissed via Not Interested."
     },
+    "/users/{uid}/sentTargets/{targetUid}": {
+      "schema": { "$ref": "#/entities/SentInterestTarget" },
+      "description": "Immutable record of profiles already sent an interest request (denies multiple interests by default)."
+    },
     "/users/{uid}/savedNotes/{noteId}": {
       "schema": { "$ref": "#/entities/SavedNote" },
       "description": "Owner-only saved post notes and cultural reflections."
@@ -399,6 +484,18 @@
     "/users/{uid}/todos/{todoId}": {
       "schema": { "$ref": "#/entities/TodoItem" },
       "description": "Owner-only personal To-Do checklist items."
+    },
+    "/users/{uid}/matchLock/{lockId}": {
+      "schema": { "$ref": "#/entities/ActiveMatchLock" },
+      "description": "Active fixed match lock preventing further interests while matched."
+    },
+    "/users/{uid}/scheduledMessages/{msgId}": {
+      "schema": { "$ref": "#/entities/ScheduledMessage" },
+      "description": "Owner-only scheduled chat messages queued for automatic sending."
+    },
+    "/users/{uid}/customReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/CustomEventReminder" },
+      "description": "Owner-only custom event reminders."
     },
     "/publicProfiles/{uid}": {
       "schema": { "$ref": "#/entities/PublicProfile" },

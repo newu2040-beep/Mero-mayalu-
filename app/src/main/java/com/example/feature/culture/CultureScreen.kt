@@ -89,7 +89,8 @@ fun CultureScreen(
     myProfile: PublicProfile? = null,
     receivedCompliments: List<SecretCompliment> = emptyList(),
     onOpenHangoutPlanner: () -> Unit = {},
-    onSaveDailyQuestionAnswer: (String) -> Unit = {}
+    onSaveDailyQuestionAnswer: (String) -> Unit = {},
+    onOpenCustomReminders: () -> Unit = {}
 ) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
@@ -110,7 +111,6 @@ fun CultureScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
     ) {
         MeroTopBar(title = s.cultureTitle)
 
@@ -155,6 +155,13 @@ fun CultureScreen(
                             }
                         }
                     }
+                    MeroSecondaryButton(
+                        text = s.customRemindersTitle,
+                        leadingIcon = Icons.Filled.CalendarMonth,
+                        onClick = onOpenCustomReminders,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "culture_custom_reminders_button"
+                    )
                 }
             }
 

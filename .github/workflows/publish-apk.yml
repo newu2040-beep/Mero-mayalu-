@@ -25,9 +25,13 @@ jobs:
           B64_PATH="apk-distribution/app-debug.apk.base64"
           SHA_PATH="apk-distribution/app-debug.apk.sha256"
 
-          # 1. If ASCII Base64 representation exists, always decode it first to guarantee
-          # bit-for-bit immunity against UTF-8 text conversion during web GitHub pushes.
-          if [ -f "$B64_PATH" ] && [ -s "$B64_PATH" ]; then
+          # 1. If ASCII Base64 chunks (or single file) exist, decode first to guarantee
+          # bit-for-bit immunity against UTF-8 binary corruption during web pushes/exports.
+          if compgen -G "${B64_PATH}.part*" > /dev/null; then
+            echo "Restoring binary APK from chunked ASCII Base64 (${B64_PATH}.part*)..."
+            LC_ALL=C ls "${B64_PATH}.part"* | sort | xargs cat | tr -d '\r\n ' | base64 -d > "${APK_PATH}.decoded"
+            mv "${APK_PATH}.decoded" "$APK_PATH"
+          elif [ -f "$B64_PATH" ] && [ -s "$B64_PATH" ]; then
             echo "Restoring binary APK from ASCII Base64 ($B64_PATH)..."
             tr -d '\r\n ' < "$B64_PATH" | base64 -d > "${APK_PATH}.decoded"
             mv "${APK_PATH}.decoded" "$APK_PATH"
@@ -78,9 +82,9 @@ jobs:
           gradle assembleDebug
           mkdir -p apk-distribution
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
-          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 app/build/outputs/apk/debug/app-debug.apk apk-distribution/app-debug.apk
+          "$BUILD_TOOLS_DIR/zipalign" -P 16 -f 4 app/build/outputs/apk/debug/app-debug.apk apk-distribution/app-debug.apk
           "$BUILD_TOOLS_DIR/apksigner" sign \
-            --min-sdk-version 21 \
+            --min-sdk-version 24 \
             --ks debug.keystore \
             --ks-key-alias androiddebugkey \
             --ks-pass pass:android \
@@ -126,7 +130,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet -- apk-distribution/app-debug.apk apk-distribution/app-debug.apk.sha256; then
             git add apk-distribution/app-debug.apk apk-distribution/app-debug.apk.sha256
-            git commit -m "chore: restore verified binary app-debug.apk v6.0 MAX [skip ci]"
+            git commit -m "chore: restore verified binary app-debug.apk SummerShot 9.1 [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}" || true
           fi
 
@@ -142,7 +146,7 @@ jobs:
             "apk-distribution/app-debug.apk#app-debug.apk" \
             "apk-distribution/app-debug.apk.sha256#app-debug.apk.sha256" \
             --latest \
-            --title "Mero Mayalu v6.0 MAX Debug APK (${RELEASE_TAG})" \
+            --title "Mero Mayalu SummerShot 9.1 Debug APK (${RELEASE_TAG})" \
             --notes "Verified & signed (v1+v2+v3) Android debug APK. SHA-256: \`${APK_SHA256}\` (${APK_BYTES} bytes)."
 
       - name: Write release summary

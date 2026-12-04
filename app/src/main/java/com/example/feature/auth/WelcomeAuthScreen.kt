@@ -1,5 +1,6 @@
 package com.example.feature.auth
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,8 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -52,8 +52,10 @@ import com.example.core.designsystem.MeroCard
 import com.example.core.designsystem.MeroChip
 import com.example.core.designsystem.MeroLotusEmblem
 import com.example.core.designsystem.MeroRadius
+import com.example.core.designsystem.MeroScreenBackground
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
 
@@ -70,34 +72,7 @@ fun WelcomeAuthScreen(
     val s = AppStrings.forLanguage(language)
     var showPolicySheet by remember { mutableStateOf<String?>(null) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_welcome_himalayan_dusk),
-            contentDescription = s.appName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Himalayan dusk scrim ensuring >= 4.5:1 readability across all widths
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0x88231019),
-                            Color(0x55231019),
-                            Color(0xCC1A0C13),
-                            Color(0xF51A0C13)
-                        )
-                    )
-                )
-        )
-
+    MeroScreenBackground {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -106,133 +81,148 @@ fun WelcomeAuthScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MeroSpacing.lg, vertical = MeroSpacing.lg)
         ) {
-            // Top language toggle row
-            Row(
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-            ) {
-                MeroChip(
-                    label = if (language == AppLanguage.NEPALI) "नेपाली / EN" else "English / ने",
-                    selected = false,
-                    leadingIcon = Icons.Filled.Language,
-                    onClick = {
-                        val next = if (language == AppLanguage.NEPALI) AppLanguage.ENGLISH else AppLanguage.NEPALI
-                        onLanguageChange(next)
-                    },
-                    testTag = "auth_language_toggle"
-                )
-            }
-
-            Spacer(Modifier.height(MeroSpacing.xl))
-
-            // Hero brand emblem
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f))
-            ) {
-                MeroLotusEmblem(size = 52.dp, tint = Color(0xFFFFD1DF))
-            }
-
-            Spacer(Modifier.height(MeroSpacing.md))
-
-            Text(
-                text = s.appName,
-                style = MeroType.Title.copy(color = Color.White),
-                textAlign = TextAlign.Center
+        // Top language toggle row
+        Row(
+            horizontalArrangement = Arrangement.End,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+        ) {
+            MeroChip(
+                label = if (language == AppLanguage.NEPALI) "नेपाली / EN" else "English / ने",
+                selected = false,
+                leadingIcon = Icons.Filled.Language,
+                onClick = {
+                    val next = if (language == AppLanguage.NEPALI) AppLanguage.ENGLISH else AppLanguage.NEPALI
+                    onLanguageChange(next)
+                },
+                testTag = "auth_language_toggle"
             )
-            Spacer(Modifier.height(MeroSpacing.xs))
-            Text(
-                text = s.tagline,
-                style = MeroType.Heading.copy(color = Color(0xFFFFD6E4), fontWeight = FontWeight.Medium),
-                textAlign = TextAlign.Center
-            )
+        }
 
-            Spacer(Modifier.weight(1f, fill = true))
-            Spacer(Modifier.height(MeroSpacing.xxl))
+        Spacer(Modifier.height(MeroSpacing.md))
 
-            // Respectful mutual-consent callout + Google Sign-In
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 520.dp)
+        // Crisp opaque Himalayan Dusk hero banner (zero translucent scrims)
+        Image(
+            painter = painterResource(id = R.drawable.img_welcome_himalayan_dusk),
+            contentDescription = s.appName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .height(190.dp)
+                .clip(RoundedCornerShape(MeroRadius.card))
+        )
+
+        Spacer(Modifier.height(MeroSpacing.lg))
+
+        // Hero brand emblem
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(84.dp)
+                .clip(CircleShape)
+                .background(colors.primary)
+        ) {
+            MeroLotusEmblem(size = 52.dp, tint = colors.onPrimary)
+        }
+
+        Spacer(Modifier.height(MeroSpacing.md))
+
+        Text(
+            text = s.appName,
+            style = MeroType.Title.copy(color = colors.text),
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(MeroSpacing.xs))
+        Text(
+            text = s.tagline,
+            style = MeroType.Heading.copy(color = colors.primary, fontWeight = FontWeight.Medium),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(Modifier.weight(1f, fill = true))
+        Spacer(Modifier.height(MeroSpacing.lg))
+
+        // Respectful mutual-consent callout + Google Sign-In
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(MeroRadius.card),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(MeroRadius.card),
-                    color = Color.Black.copy(alpha = 0.45f)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
-                        modifier = Modifier.padding(MeroSpacing.md)
-                    ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = Color(0xFFFFD6E4),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = s.privacyNoticeSummary,
-                            style = MeroType.Caption.copy(color = Color.White),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    MeroCard {
-                        Text(
-                            text = errorMessage,
-                            style = MeroType.Caption.copy(color = colors.danger),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                MeroButton(
-                    text = if (isLoading) s.signingIn else s.continueWithGoogle,
-                    onClick = onContinueWithGoogle,
-                    isLoading = isLoading,
-                    leadingIcon = Icons.Filled.AccountCircle,
-                    testTag = "google_sign_in_button"
-                )
-
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                    modifier = Modifier.padding(MeroSpacing.md)
                 ) {
-                    TextButton(
-                        onClick = { showPolicySheet = "terms" },
-                        modifier = Modifier.testTag("auth_terms_button")
-                    ) {
-                        Text(
-                            text = s.termsLabel,
-                            style = MeroType.Caption.copy(color = Color.White)
-                        )
-                    }
-                    Text(
-                        text = "•",
-                        style = MeroType.Caption.copy(color = Color(0xFFFFD6E4))
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    TextButton(
-                        onClick = { showPolicySheet = "privacy" },
-                        modifier = Modifier.testTag("auth_privacy_button")
-                    ) {
-                        Text(
-                            text = s.privacyLabel,
-                            style = MeroType.Caption.copy(color = Color.White)
-                        )
-                    }
+                    Text(
+                        text = s.privacyNoticeSummary,
+                        style = MeroType.Caption.copy(color = colors.text),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
+
+            if (!errorMessage.isNullOrBlank()) {
+                MeroCard {
+                    Text(
+                        text = errorMessage,
+                        style = MeroType.Caption.copy(color = colors.danger),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            MeroButton(
+                text = if (isLoading) s.signingIn else s.continueWithGoogle,
+                onClick = onContinueWithGoogle,
+                isLoading = isLoading,
+                leadingIcon = Icons.Filled.AccountCircle,
+                testTag = "google_sign_in_button"
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { showPolicySheet = "terms" },
+                    modifier = Modifier.testTag("auth_terms_button")
+                ) {
+                    Text(
+                        text = s.termsLabel,
+                        style = MeroType.Caption.copy(color = colors.primary, fontWeight = FontWeight.Medium)
+                    )
+                }
+                Text(
+                    text = "•",
+                    style = MeroType.Caption.copy(color = colors.textMuted)
+                )
+                TextButton(
+                    onClick = { showPolicySheet = "privacy" },
+                    modifier = Modifier.testTag("auth_privacy_button")
+                ) {
+                    Text(
+                        text = s.privacyLabel,
+                        style = MeroType.Caption.copy(color = colors.primary, fontWeight = FontWeight.Medium)
+                    )
+                }
+            }
+        }
         }
     }
 
@@ -240,7 +230,7 @@ fun WelcomeAuthScreen(
         val isTerms = showPolicySheet == "terms"
         ModalBottomSheet(
             onDismissRequest = { showPolicySheet = null },
-            containerColor = colors.surface
+            containerColor = meroModalContainerColor()
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),

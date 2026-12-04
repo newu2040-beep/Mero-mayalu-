@@ -574,4 +574,94 @@ val Icons.Filled.VerifiedUser: ImageVector by lazy {
     }
 }
 
+val Icons.Filled.Pause: ImageVector by lazy {
+    simpleIcon("Filled.Pause") {
+        moveTo(6.0f, 19.0f); horizontalLineToRelative(4.0f); verticalLineTo(5.0f); horizontalLineTo(6.0f); verticalLineToRelative(14.0f); close()
+        moveTo(14.0f, 5.0f); verticalLineToRelative(14.0f); horizontalLineToRelative(4.0f); verticalLineTo(5.0f); horizontalLineToRelative(-4.0f); close()
+    }
+}
+
+val Icons.Filled.Fullscreen: ImageVector by lazy {
+    simpleIcon("Filled.Fullscreen") {
+        moveTo(7.0f, 14.0f); horizontalLineTo(5.0f); verticalLineToRelative(5.0f); horizontalLineToRelative(5.0f)
+        verticalLineToRelative(-2.0f); horizontalLineTo(7.0f); verticalLineToRelative(-3.0f); close()
+        moveTo(5.0f, 10.0f); horizontalLineToRelative(2.0f); verticalLineTo(7.0f); horizontalLineToRelative(3.0f)
+        verticalLineTo(5.0f); horizontalLineTo(5.0f); verticalLineToRelative(5.0f); close()
+        moveTo(17.0f, 17.0f); horizontalLineToRelative(-3.0f); verticalLineToRelative(2.0f); horizontalLineToRelative(5.0f)
+        verticalLineToRelative(-5.0f); horizontalLineToRelative(-2.0f); verticalLineToRelative(3.0f); close()
+        moveTo(14.0f, 5.0f); verticalLineToRelative(2.0f); horizontalLineToRelative(3.0f); verticalLineToRelative(3.0f)
+        horizontalLineToRelative(2.0f); verticalLineTo(5.0f); horizontalLineToRelative(-5.0f); close()
+    }
+}
+
+val Icons.Filled.FullscreenExit: ImageVector by lazy {
+    simpleIcon("Filled.FullscreenExit") {
+        moveTo(5.0f, 16.0f); horizontalLineToRelative(3.0f); verticalLineToRelative(3.0f); horizontalLineToRelative(2.0f)
+        verticalLineToRelative(-5.0f); horizontalLineTo(5.0f); verticalLineToRelative(2.0f); close()
+        moveTo(8.0f, 8.0f); horizontalLineTo(5.0f); verticalLineToRelative(2.0f); horizontalLineToRelative(5.0f)
+        verticalLineTo(5.0f); horizontalLineTo(8.0f); verticalLineToRelative(3.0f); close()
+        moveTo(14.0f, 19.0f); horizontalLineToRelative(2.0f); verticalLineToRelative(-3.0f); horizontalLineToRelative(3.0f)
+        verticalLineToRelative(-2.0f); horizontalLineToRelative(-5.0f); verticalLineToRelative(5.0f); close()
+        moveTo(16.0f, 8.0f); verticalLineTo(5.0f); horizontalLineToRelative(-2.0f); verticalLineToRelative(5.0f)
+        horizontalLineToRelative(5.0f); verticalLineTo(8.0f); horizontalLineToRelative(-3.0f); close()
+    }
+}
+
+val Icons.Filled.Replay: ImageVector by lazy {
+    simpleIcon("Filled.Replay") {
+        moveTo(12.0f, 5.0f); verticalLineTo(1.0f); lineTo(7.0f, 6.0f); lineToRelative(5.0f, 5.0f); verticalLineTo(7.0f)
+        curveToRelative(3.31f, 0.0f, 6.0f, 2.69f, 6.0f, 6.0f); reflectiveCurveToRelative(-2.69f, 6.0f, -6.0f, 6.0f)
+        reflectiveCurveToRelative(-6.0f, -2.69f, -6.0f, -6.0f); horizontalLineTo(4.0f)
+        curveToRelative(0.0f, 4.42f, 3.58f, 8.0f, 8.0f, 8.0f); reflectiveCurveToRelative(8.0f, -3.58f, 8.0f, -8.0f)
+        curveToRelative(0.0f, -4.42f, -3.58f, -8.0f, -8.0f, -8.0f); close()
+    }
+}
+
+val Icons.Filled.VolumeOff: ImageVector by lazy {
+    simpleIcon("Filled.VolumeOff") {
+        moveTo(16.5f, 12.0f); curveToRelative(0.0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+        verticalLineToRelative(2.21f); lineToRelative(2.45f, 2.45f); curveToRelative(0.03f, -0.2f, 0.05f, -0.41f, 0.05f, -0.63f); close()
+        moveTo(19.0f, 12.0f); curveToRelative(0.0f, 0.94f, -0.2f, 1.82f, -0.54f, 2.64f)
+        lineToRelative(1.51f, 1.51f); curveTo(20.63f, 14.91f, 21.0f, 13.5f, 21.0f, 12.0f)
+        curveToRelative(0.0f, -4.28f, -2.99f, -7.86f, -7.0f, -8.77f); verticalLineToRelative(2.06f)
+        curveToRelative(2.89f, 0.86f, 5.0f, 3.54f, 5.0f, 6.71f); close()
+        moveTo(4.27f, 3.0f); lineTo(3.0f, 4.27f); lineTo(7.73f, 9.0f); horizontalLineTo(3.0f)
+        verticalLineToRelative(6.0f); horizontalLineToRelative(4.0f); lineToRelative(5.0f, 5.0f); verticalLineToRelative(-6.73f)
+        lineToRelative(4.25f, 4.25f); curveToRelative(-0.67f, 0.52f, -1.42f, 0.93f, -2.25f, 1.18f)
+        verticalLineToRelative(2.06f); curveToRelative(1.38f, -0.31f, 2.63f, -0.95f, 3.69f, -1.81f)
+        lineTo(19.73f, 21.0f); lineTo(21.0f, 19.73f); lineTo(4.27f, 3.0f); close()
+        moveTo(12.0f, 4.0f); lineTo(9.91f, 6.09f); lineTo(12.0f, 8.18f); verticalLineTo(4.0f); close()
+    }
+}
+
+val Icons.Filled.Timer: ImageVector by lazy {
+    simpleIcon("Filled.Timer") {
+        moveTo(15.0f, 1.0f); horizontalLineTo(9.0f); verticalLineToRelative(2.0f); horizontalLineToRelative(6.0f); verticalLineTo(1.0f); close()
+        moveTo(11.0f, 14.0f); horizontalLineToRelative(2.0f); verticalLineTo(8.0f); horizontalLineToRelative(-2.0f); verticalLineToRelative(6.0f); close()
+        moveTo(19.03f, 7.39f); lineToRelative(1.42f, -1.42f); curveToRelative(-0.43f, -0.51f, -0.9f, -0.99f, -1.41f, -1.41f)
+        lineToRelative(-1.42f, 1.42f); curveTo(16.07f, 4.74f, 14.12f, 4.0f, 12.0f, 4.0f)
+        curveToRelative(-4.97f, 0.0f, -9.0f, 4.03f, -9.0f, 9.0f); curveToRelative(0.0f, 4.97f, 4.02f, 9.0f, 9.0f, 9.0f)
+        curveToRelative(4.98f, 0.0f, 9.0f, -4.03f, 9.0f, -9.0f); curveToRelative(0.0f, -2.12f, -0.74f, -4.07f, -1.97f, -5.61f); close()
+        moveTo(12.0f, 20.0f); curveToRelative(-3.87f, 0.0f, -7.0f, -3.13f, -7.0f, -7.0f)
+        reflectiveCurveToRelative(3.13f, -7.0f, 7.0f, -7.0f); reflectiveCurveToRelative(7.0f, 3.13f, 7.0f, 7.0f)
+        reflectiveCurveToRelative(-3.13f, 7.0f, -7.0f, 7.0f); close()
+    }
+}
+
+val Icons.Filled.Speed: ImageVector by lazy {
+    simpleIcon("Filled.Speed") {
+        moveTo(20.38f, 8.57f); lineToRelative(-1.23f, 1.85f); curveToRelative(0.54f, 1.19f, 0.85f, 2.51f, 0.85f, 3.91f)
+        curveToRelative(0.0f, 1.25f, -0.26f, 2.44f, -0.71f, 3.53f); lineToRelative(-1.81f, -1.22f)
+        curveToRelative(0.33f, -0.72f, 0.52f, -1.5f, 0.52f, -2.31f); curveToRelative(0.0f, -3.31f, -2.69f, -6.0f, -6.0f, -6.0f)
+        reflectiveCurveToRelative(-6.0f, 2.69f, -6.0f, 6.0f); curveToRelative(0.0f, 0.81f, 0.19f, 1.59f, 0.52f, 2.31f)
+        lineToRelative(-1.81f, 1.22f); curveTo(4.26f, 16.77f, 4.0f, 15.58f, 4.0f, 14.33f)
+        curveToRelative(0.0f, -4.42f, 3.58f, -8.0f, 8.0f, -8.0f); curveToRelative(3.16f, 0.0f, 5.88f, 1.84f, 7.15f, 4.5f)
+        lineToRelative(1.23f, -2.26f); close()
+        moveTo(10.59f, 15.41f); curveToRelative(0.78f, 0.78f, 2.05f, 0.78f, 2.83f, 0.0f)
+        lineToRelative(5.66f, -8.49f); lineToRelative(-8.49f, 5.66f)
+        curveToRelative(-0.78f, 0.78f, -0.78f, 2.05f, 0.0f, 2.83f); close()
+    }
+}
+
+
 

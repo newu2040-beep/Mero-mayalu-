@@ -4,10 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -32,19 +37,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -52,16 +68,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -76,27 +97,40 @@ import com.example.core.designsystem.MeroCard
 import com.example.core.designsystem.MeroChip
 import com.example.core.designsystem.MeroFontCatalog
 import com.example.core.designsystem.MeroIconButton
+import com.example.core.designsystem.MeroInput
 import com.example.core.designsystem.MeroListItem
 import com.example.core.designsystem.MeroRadius
+import com.example.core.designsystem.MeroScreenBackground
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
+import com.example.core.designsystem.MeroSurfacePanel
 import com.example.core.designsystem.MeroThemeCatalog
 import com.example.core.designsystem.MeroThemeMode
 import com.example.core.designsystem.MeroTopBar
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.MeroUiStyle
+import com.example.core.designsystem.MeroUiStylePreviewCard
 import com.example.core.designsystem.tokensFor
 import com.example.core.domain.BlockRecord
 import com.example.core.domain.PrivateUser
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
+import com.example.core.media.CustomDurationUnit
+import com.example.core.media.DisappearingMediaPresets
 import com.example.core.notifications.MeroNotificationHelper
 import com.example.core.security.BiometricLockHelper
+import androidx.compose.material.icons.filled.Refresh
+import com.example.BuildConfig
+import com.example.core.update.GitHubReleaseInfo
+import com.example.core.update.GitHubUpdateManager
 import com.example.core.util.DataExportHelper
+import com.example.core.util.DisplayRefreshInfo
 import com.example.core.util.ExportFormat
 import com.example.core.util.ExportUserData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -121,17 +155,42 @@ fun SettingsScreen(
     onToggleOnlineStatus: (Boolean) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit = {},
     onToggleDailyReminders: (Boolean) -> Unit = {},
-    onSelectRingtone: (channel: String, id: String, customUri: String?) -> Unit = { _, _, _ -> }
+    onSelectRingtone: (channel: String, id: String, customUri: String?) -> Unit = { _, _, _ -> },
+    onSelectDisappearingMediaDuration: (Long) -> Unit = {},
+    isCheckingUpdate: Boolean = false,
+    latestReleaseInfo: GitHubReleaseInfo? = null,
+    onToggleAutoUpdateCheck: (Boolean) -> Unit = {},
+    onCheckGithubUpdates: () -> Unit = {},
+    onDownloadLatestFromGithub: (String) -> Unit = {},
+    onOpenDisclaimerWhatsNew: () -> Unit = {},
+    onOpenCustomReminders: () -> Unit = {},
+    onToggleAutoAcceptInterests: (Boolean) -> Unit = {},
+    onUpdateCallAutoApprove: (enabled: Boolean?, delaySec: Int?) -> Unit = { _, _ -> },
+    hasFixedMatch: Boolean = false,
+    fixedMatchPartnerName: String = "",
+    onToggleFixedMatch: (Boolean) -> Unit = {},
+    onOpenActiveMatchChat: () -> Unit = {},
+    onSelectUiStyle: (MeroUiStyle) -> Unit = {},
+    onImportHomepageWallpaper: (android.net.Uri) -> Unit = {},
+    onRemoveHomepageWallpaper: () -> Unit = {},
+    refreshRateInfo: DisplayRefreshInfo = DisplayRefreshInfo(),
+    onToggleAutoHighRefreshRate: (Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val colors = LocalMeroColors.current
+    val dialogContainerColor = if (localPrefs.uiStyle == MeroUiStyle.GLASSMORPHISM) {
+        colors.surface.copy(alpha = 0.94f)
+    } else {
+        colors.surface
+    }
     val s = AppStrings.forLanguage(language)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isNe = language == AppLanguage.NEPALI
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var permissionRefreshKey by remember { mutableIntStateOf(0) }
 
     fun saveExportToUri(uri: android.net.Uri?, format: ExportFormat) {
@@ -226,58 +285,313 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { permissionRefreshKey += 1 }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-    ) {
-        MeroTopBar(
-            title = s.settings,
-            leadingAction = {
-                MeroIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = s.back,
-                    onClick = onBack,
-                    testTag = "settings_back_button"
-                )
-            }
-        )
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onImportHomepageWallpaper(uri)
+    }
 
+    val legacyWallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) onImportHomepageWallpaper(uri)
+    }
+
+    MeroScreenBackground {
         Column(
-            verticalArrangement = Arrangement.spacedBy(MeroSpacing.xl),
-            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .align(Alignment.CenterHorizontally)
-                .verticalScroll(rememberScrollState())
-                .padding(MeroSpacing.lg)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            // Themes, Fonts & Language
-            MeroCard {
-                Text(text = s.languageLabel, style = MeroType.Heading.copy(color = colors.text))
-                Row(horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm), modifier = Modifier.fillMaxWidth()) {
-                    AppLanguage.entries.forEach { lang ->
-                        MeroChip(
-                            label = lang.label,
-                            selected = language == lang,
-                            onClick = { onSelectLanguage(lang) },
-                            modifier = Modifier.weight(1f),
-                            testTag = "settings_lang_${lang.code}"
+            MeroTopBar(
+                title = s.settings,
+                leadingAction = {
+                    MeroIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = s.back,
+                        onClick = onBack,
+                        testTag = "settings_back_button"
+                    )
+                }
+            )
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(MeroSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .verticalScroll(rememberScrollState())
+                    .padding(MeroSpacing.lg)
+            ) {
+                // Global Appearance & UI Style Switcher (Neumorphism, Glassmorphism, Creamy Aesthetic)
+                MeroCard(modifier = Modifier.testTag("settings_appearance_card")) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(24.dp)
                         )
+                        Text(
+                            text = s.appearanceSectionTitle,
+                            style = MeroType.Heading.copy(color = colors.text)
+                        )
+                    }
+                    Text(
+                        text = s.appearanceSectionSubtitle,
+                        style = MeroType.Caption.copy(color = colors.textMuted)
+                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MeroUiStyle.entries.forEach { uiStyle ->
+                            val isSelected = localPrefs.uiStyle == uiStyle
+                            MeroUiStylePreviewCard(
+                                uiStyle = uiStyle,
+                                themeCatalog = localPrefs.themeCatalog,
+                                isDark = colors.isDark,
+                                isSelected = isSelected,
+                                title = if (isNe) uiStyle.labelNe else uiStyle.labelEn,
+                                subtitle = if (isNe) uiStyle.subtitleNe else uiStyle.subtitleEn,
+                                badgeLabel = if (isSelected) s.uiStyleActiveBadge else uiStyle.labelEn.substringBefore(" "),
+                                onSelect = {
+                                    MeroSoundAndHapticHelper.triggerHaptic(
+                                        context,
+                                        enabled = localPrefs.hapticFeedbackEnabled
+                                    )
+                                    onSelectUiStyle(uiStyle)
+                                },
+                                testTag = "settings_ui_style_${uiStyle.id}"
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.border)
+
+                    // Custom Homepage Wallpaper (Portrait Only)
+                    val wallpaperPath = localPrefs.homepageWallpaperPath
+                    val wallpaperThumb by produceState<android.graphics.Bitmap?>(
+                        initialValue = null,
+                        key1 = wallpaperPath
+                    ) {
+                        value = if (wallpaperPath.isNotBlank()) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val f = File(wallpaperPath)
+                                    if (!f.exists() || f.length() <= 0L) return@runCatching null
+                                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                    BitmapFactory.decodeFile(f.absolutePath, bounds)
+                                    val sample = ((bounds.outHeight.coerceAtLeast(1)) / 420).coerceAtLeast(1)
+                                    BitmapFactory.decodeFile(
+                                        f.absolutePath,
+                                        BitmapFactory.Options().apply { inSampleSize = sample }
+                                    )
+                                }.getOrNull()
+                            }
+                        } else null
+                    }
+                    val hasWallpaper = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = s.homepageWallpaperTitle,
+                                style = MeroType.Heading.copy(color = colors.text),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(
+                            text = s.homepageWallpaperSubtitle,
+                            style = MeroType.Caption.copy(color = colors.textMuted)
+                        )
+                        if (hasWallpaper) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(MeroRadius.small))
+                                    .background(colors.surface2)
+                                    .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.small))
+                                    .padding(MeroSpacing.sm)
+                                    .testTag("settings_wallpaper_preview")
+                            ) {
+                                val bmp = wallpaperThumb
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .width(72.dp)
+                                        .aspectRatio(9f / 16f)
+                                        .clip(RoundedCornerShape(MeroRadius.small))
+                                        .background(colors.bg)
+                                        .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.small))
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                            contentDescription = s.homepageWallpaperTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Image,
+                                            contentDescription = null,
+                                            tint = colors.primary
+                                        )
+                                    }
+                                }
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    MeroSecondaryButton(
+                                        text = s.changeWallpaper,
+                                        leadingIcon = Icons.Filled.Image,
+                                        onClick = {
+                                            runCatching {
+                                                wallpaperPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }.onFailure {
+                                                legacyWallpaperPickerLauncher.launch("image/*")
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "settings_wallpaper_import_button"
+                                    )
+                                    MeroSecondaryButton(
+                                        text = s.removeWallpaper,
+                                        leadingIcon = Icons.Filled.Delete,
+                                        isDanger = true,
+                                        onClick = onRemoveHomepageWallpaper,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "settings_wallpaper_remove_button"
+                                    )
+                                }
+                            }
+                        } else {
+                            MeroButton(
+                                text = s.importWallpaperFromGallery,
+                                leadingIcon = Icons.Filled.Image,
+                                onClick = {
+                                    runCatching {
+                                        wallpaperPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        legacyWallpaperPickerLauncher.launch("image/*")
+                                    }
+                                },
+                                testTag = "settings_wallpaper_import_button"
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.border)
+
+                    // Automatic High Refresh Rate Support (60Hz / 90Hz / 120Hz+)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    MeroSoundAndHapticHelper.triggerHaptic(
+                                        context,
+                                        enabled = localPrefs.hapticFeedbackEnabled
+                                    )
+                                    onToggleAutoHighRefreshRate(!localPrefs.autoHighRefreshRate)
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                                modifier = Modifier.weight(1f).padding(end = MeroSpacing.md)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = s.highRefreshRateToggle,
+                                    style = MeroType.Body.copy(color = colors.text, fontWeight = FontWeight.Medium)
+                                )
+                            }
+                            Switch(
+                                checked = localPrefs.autoHighRefreshRate,
+                                onCheckedChange = { enabled ->
+                                    MeroSoundAndHapticHelper.triggerHaptic(
+                                        context,
+                                        enabled = localPrefs.hapticFeedbackEnabled
+                                    )
+                                    onToggleAutoHighRefreshRate(enabled)
+                                },
+                                modifier = Modifier.testTag("settings_high_refresh_switch")
+                            )
+                        }
+                        Text(
+                            text = "${s.highRefreshRateSubtitle} (${refreshRateInfo.activeHzInt}Hz · ${refreshRateInfo.supportedRatesSummary})",
+                            style = MeroType.Caption.copy(color = colors.textMuted)
+                        )
+                        if (refreshRateInfo.isPowerSaveMode) {
+                            Text(
+                                text = s.highRefreshRateBatterySaverNote,
+                                style = MeroType.Caption.copy(color = colors.primary, fontWeight = FontWeight.Medium)
+                            )
+                        }
                     }
                 }
 
-                Text(text = s.themeCatalogLabel, style = MeroType.Heading.copy(color = colors.text))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
-                ) {
-                    MeroThemeCatalog.entries.forEach { cat ->
-                        val selected = localPrefs.themeCatalog == cat
-                        val previewPrimary = tokensFor(cat, dark = colors.isDark).primary
+                // Themes, Fonts & Language
+                MeroCard {
+                    Text(text = s.languageLabel, style = MeroType.Heading.copy(color = colors.text))
+                    Row(horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm), modifier = Modifier.fillMaxWidth()) {
+                        AppLanguage.entries.forEach { lang ->
+                            MeroChip(
+                                label = lang.label,
+                                selected = language == lang,
+                                onClick = { onSelectLanguage(lang) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_lang_${lang.code}"
+                            )
+                        }
+                    }
+
+                    Text(text = s.themeCatalogLabel, style = MeroType.Heading.copy(color = colors.text))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                    ) {
+                        MeroThemeCatalog.entries.forEach { cat ->
+                            val selected = localPrefs.themeCatalog == cat
+                            val previewPrimary = tokensFor(cat, dark = colors.isDark, uiStyle = localPrefs.uiStyle).primary
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -410,6 +724,48 @@ fun SettingsScreen(
                 )
             }
 
+            // Privacy -> Disappearing Media
+            MeroCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = s.privacySectionTitle,
+                        style = MeroType.Heading.copy(color = colors.text)
+                    )
+                }
+                val activeDisappearingLabel = DisappearingMediaPresets.formatDurationLabel(
+                    durationSec = localPrefs.disappearingMediaDurationSec,
+                    isNepali = isNe
+                )
+                MeroListItem(
+                    title = s.disappearingMediaLabel,
+                    subtitle = s.disappearingMediaSubtitle,
+                    leadingIcon = Icons.Filled.Timer,
+                    trailingText = activeDisappearingLabel,
+                    onClick = { showDisappearingDialog = true },
+                    testTag = "settings_disappearing_media_row"
+                )
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = s.disappearingMediaPolicyNote,
+                        style = MeroType.Caption.copy(color = colors.textMuted),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    )
+                }
+            }
+
             // Preferences & Privacy Controls
             MeroCard {
                 ToggleRow(
@@ -491,6 +847,153 @@ fun SettingsScreen(
                         }
                     }
                 )
+            }
+
+            // Custom Event Reminders, Match & Call Automation (v7.5,EXTREME)
+            MeroCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = if (isNe) "स्वचालन र अनुकूल रिमाइन्डर" else "Match, Call & Event Automation",
+                        style = MeroType.Heading.copy(color = colors.text)
+                    )
+                }
+
+                MeroListItem(
+                    title = s.customRemindersTitle,
+                    subtitle = s.customRemindersSubtitle,
+                    leadingIcon = Icons.Filled.DateRange,
+                    onClick = onOpenCustomReminders,
+                    testTag = "settings_custom_reminders_row"
+                )
+
+                ToggleRow(
+                    label = s.fixedMatchToggleLabel,
+                    checked = localPrefs.fixedMatchEnabled,
+                    onCheckedChange = { enabled ->
+                        MeroSoundAndHapticHelper.triggerHaptic(context, enabled = localPrefs.hapticFeedbackEnabled)
+                        onToggleFixedMatch(enabled)
+                    },
+                    switchTestTag = "settings_fixed_match_switch"
+                )
+                Text(
+                    text = if (localPrefs.fixedMatchEnabled) s.fixedMatchToggleSubtitleOn else s.fixedMatchToggleSubtitleOff,
+                    style = MeroType.Caption.copy(color = colors.textMuted)
+                )
+
+                if (hasFixedMatch) {
+                    Surface(
+                        shape = RoundedCornerShape(MeroRadius.small),
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_fixed_match_banner")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                            modifier = Modifier.padding(MeroSpacing.md)
+                        ) {
+                            Text(
+                                text = s.fixedMatchTitle,
+                                style = MeroType.Heading.copy(color = colors.primary)
+                            )
+                            Text(
+                                text = String.format(
+                                    s.fixedMatchActiveBanner,
+                                    fixedMatchPartnerName.ifBlank { if (isNe) "तपाईंको जोडी" else "your match" }
+                                ),
+                                style = MeroType.Caption.copy(color = colors.text, fontWeight = FontWeight.Medium)
+                            )
+                            MeroSecondaryButton(
+                                text = s.openActiveChatButton,
+                                onClick = onOpenActiveMatchChat,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_open_active_chat_button"
+                            )
+                        }
+                    }
+                }
+
+                ToggleRow(
+                    label = s.autoAcceptInterestsToggle,
+                    checked = localPrefs.autoAcceptInterests,
+                    onCheckedChange = { enabled ->
+                        MeroSoundAndHapticHelper.triggerHaptic(context, enabled = localPrefs.hapticFeedbackEnabled)
+                        onToggleAutoAcceptInterests(enabled)
+                    },
+                    switchTestTag = "settings_auto_accept_interests_switch"
+                )
+                Text(
+                    text = s.autoAcceptInterestsSubtitle,
+                    style = MeroType.Caption.copy(color = colors.textMuted)
+                )
+
+                ToggleRow(
+                    label = s.callAutoApproveToggle,
+                    checked = localPrefs.callAutoApproveEnabled,
+                    onCheckedChange = { enabled ->
+                        MeroSoundAndHapticHelper.triggerHaptic(context, enabled = localPrefs.hapticFeedbackEnabled)
+                        onUpdateCallAutoApprove(enabled, null)
+                    },
+                    switchTestTag = "settings_call_auto_approve_switch"
+                )
+
+                if (localPrefs.callAutoApproveEnabled) {
+                    var delayDraft by remember(localPrefs.callAutoApproveDelaySec) {
+                        mutableStateOf(localPrefs.callAutoApproveDelaySec.toString())
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs)
+                    ) {
+                        listOf(3, 5, 10, 20, 30, 60).forEach { sec ->
+                            MeroChip(
+                                label = "${sec}s",
+                                selected = localPrefs.callAutoApproveDelaySec == sec,
+                                onClick = {
+                                    delayDraft = sec.toString()
+                                    onUpdateCallAutoApprove(null, sec)
+                                },
+                                testTag = "settings_call_auto_preset_$sec"
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MeroInput(
+                            label = s.callAutoApproveDelayLabel,
+                            value = delayDraft,
+                            onValueChange = { raw -> delayDraft = raw.filter { it.isDigit() }.take(3) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_call_auto_approve_seconds_input"
+                        )
+                        MeroSecondaryButton(
+                            text = s.confirm,
+                            onClick = {
+                                val parsed = (delayDraft.toIntOrNull() ?: 5).coerceIn(1, 300)
+                                delayDraft = parsed.toString()
+                                onUpdateCallAutoApprove(null, parsed)
+                                onExportSuccessToast(
+                                    if (isNe) "कल स्वतः स्वीकृति समय: ${parsed}s" else "Call auto-approve timer set to ${parsed}s"
+                                )
+                            },
+                            testTag = "settings_call_auto_approve_apply"
+                        )
+                    }
+                }
             }
 
             // Calling, Messaging & Notification Ringtones
@@ -650,6 +1153,86 @@ fun SettingsScreen(
                 }
             }
 
+            // Version & GitHub Updates (v7.5,EXTREME)
+            MeroCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = s.appUpdatesSectionTitle,
+                        style = MeroType.Heading.copy(color = colors.text)
+                    )
+                }
+                Text(
+                    text = if (isNe) {
+                        "स्थापित संस्करण: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                    } else {
+                        "Installed version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                    },
+                    style = MeroType.Body.copy(color = colors.textMuted)
+                )
+                if (latestReleaseInfo != null) {
+                    Surface(
+                        shape = RoundedCornerShape(MeroRadius.small),
+                        color = colors.surface2,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (latestReleaseInfo.isUpdateAvailable) {
+                                "${s.updateAvailableTitle} (${latestReleaseInfo.latestVersionLabel})"
+                            } else {
+                                "${s.upToDateMessage} (${latestReleaseInfo.latestVersionLabel})"
+                            },
+                            style = MeroType.Caption.copy(
+                                color = if (latestReleaseInfo.isUpdateAvailable) colors.primary else colors.success,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            modifier = Modifier.padding(MeroSpacing.md)
+                        )
+                    }
+                }
+                ToggleRow(
+                    label = s.autoUpdateCheckToggle,
+                    checked = localPrefs.autoUpdateCheckEnabled,
+                    onCheckedChange = { enabled ->
+                        MeroSoundAndHapticHelper.triggerHaptic(context, enabled = localPrefs.hapticFeedbackEnabled)
+                        onToggleAutoUpdateCheck(enabled)
+                    }
+                )
+                MeroSecondaryButton(
+                    text = if (isCheckingUpdate) {
+                        if (isNe) "GitHub मा जाँच हुँदैछ..." else "Checking GitHub..."
+                    } else {
+                        s.checkGithubUpdateButton
+                    },
+                    leadingIcon = Icons.Filled.Refresh,
+                    enabled = !isCheckingUpdate,
+                    onClick = onCheckGithubUpdates,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_check_github_updates"
+                )
+                val targetApkUrl = GitHubUpdateManager.TARGET_RELEASE_URL
+                MeroButton(
+                    text = s.downloadLatestGithubButton,
+                    leadingIcon = Icons.Filled.Download,
+                    onClick = { onDownloadLatestFromGithub(targetApkUrl) },
+                    testTag = "settings_download_latest_github"
+                )
+                MeroSecondaryButton(
+                    text = s.viewWhatsNewButton,
+                    onClick = onOpenDisclaimerWhatsNew,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_view_whats_new"
+                )
+            }
+
             // Account Actions (Export, Sign Out, Delete)
             MeroCard {
                 MeroListItem(
@@ -673,12 +1256,13 @@ fun SettingsScreen(
                 )
             }
         }
+        }
     }
 
     if (showExportDialog) {
         AlertDialog(
             onDismissRequest = { showExportDialog = false },
-            containerColor = colors.surface,
+            containerColor = dialogContainerColor,
             title = {
                 Text(
                     text = s.exportDataLabel,
@@ -723,7 +1307,7 @@ fun SettingsScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = colors.surface,
+            containerColor = dialogContainerColor,
             title = { Text(s.deleteAccountLabel, style = MeroType.Heading.copy(color = colors.danger)) },
             text = { Text(s.deleteAccountConfirm, style = MeroType.Body.copy(color = colors.text)) },
             confirmButton = {
@@ -745,13 +1329,209 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showDisappearingDialog) {
+        DisappearingMediaPickerDialog(
+            currentDurationSec = localPrefs.disappearingMediaDurationSec,
+            isNepali = isNe,
+            title = s.disappearingMediaLabel,
+            subtitle = s.disappearingMediaSubtitle,
+            policyNote = s.disappearingMediaPolicyNote,
+            confirmLabel = s.confirm,
+            cancelLabel = s.cancel,
+            onSelectDuration = { sec ->
+                showDisappearingDialog = false
+                MeroSoundAndHapticHelper.triggerHaptic(context, enabled = localPrefs.hapticFeedbackEnabled)
+                onSelectDisappearingMediaDuration(sec)
+            },
+            onDismiss = { showDisappearingDialog = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DisappearingMediaPickerDialog(
+    currentDurationSec: Long,
+    isNepali: Boolean,
+    title: String,
+    subtitle: String,
+    policyNote: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    onSelectDuration: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMeroColors.current
+    val isCurrentPreset = DisappearingMediaPresets.isStandardPreset(currentDurationSec)
+    var useCustom by remember(currentDurationSec) { mutableStateOf(!isCurrentPreset && currentDurationSec > 0L) }
+    var selectedPresetSec by remember(currentDurationSec) { mutableLongStateOf(currentDurationSec) }
+
+    val initialUnit = remember(currentDurationSec) {
+        when {
+            currentDurationSec > 0L && currentDurationSec % 86400L == 0L -> CustomDurationUnit.DAYS
+            currentDurationSec > 0L && currentDurationSec % 3600L == 0L -> CustomDurationUnit.HOURS
+            else -> CustomDurationUnit.MINUTES
+        }
+    }
+    val initialAmount = remember(currentDurationSec, initialUnit) {
+        if (!isCurrentPreset && currentDurationSec > 0L) {
+            (currentDurationSec / initialUnit.secondsPerUnit).coerceAtLeast(1L).toString()
+        } else {
+            "20"
+        }
+    }
+    var customAmountText by remember(currentDurationSec) { mutableStateOf(initialAmount) }
+    var customUnit by remember(currentDurationSec) { mutableStateOf(initialUnit) }
+    var customError by remember { mutableStateOf<String?>(null) }
+
+    val dialogBg = if (com.example.core.designsystem.LocalMeroUiStyle.current == MeroUiStyle.GLASSMORPHISM) {
+        colors.surface.copy(alpha = 0.94f)
+    } else {
+        colors.surface
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogBg,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Timer,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = title,
+                    style = MeroType.Heading.copy(color = colors.text)
+                )
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = subtitle,
+                    style = MeroType.Body.copy(color = colors.textMuted)
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    DisappearingMediaPresets.ALL.forEach { preset ->
+                        val isSelected = !useCustom && selectedPresetSec == preset.durationSec
+                        MeroChip(
+                            label = if (isNepali) preset.labelNe else preset.labelEn,
+                            selected = isSelected,
+                            leadingIcon = if (isSelected) Icons.Filled.Check else null,
+                            onClick = {
+                                useCustom = false
+                                customError = null
+                                selectedPresetSec = preset.durationSec
+                            },
+                            testTag = "disappearing_preset_${preset.id}"
+                        )
+                    }
+                    MeroChip(
+                        label = if (isNepali) "कस्टम अवधि" else "Custom duration",
+                        selected = useCustom,
+                        leadingIcon = if (useCustom) Icons.Filled.Check else Icons.Filled.Timer,
+                        onClick = {
+                            useCustom = true
+                            customError = null
+                        },
+                        testTag = "disappearing_preset_custom"
+                    )
+                }
+
+                if (useCustom) {
+                    MeroInput(
+                        label = if (isNepali) "अवधि संख्या" else "Duration amount",
+                        value = customAmountText,
+                        onValueChange = { raw ->
+                            customAmountText = raw.filter { it.isDigit() }.take(4)
+                            customError = null
+                        },
+                        placeholder = "e.g. 20",
+                        error = customError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        testTag = "custom_disappearing_amount_input"
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs)
+                    ) {
+                        CustomDurationUnit.entries.forEach { unit ->
+                            MeroChip(
+                                label = if (isNepali) unit.labelNe else unit.labelEn,
+                                selected = customUnit == unit,
+                                onClick = {
+                                    customUnit = unit
+                                    customError = null
+                                },
+                                testTag = "custom_disappearing_unit_${unit.name.lowercase()}"
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(MeroRadius.small),
+                    color = colors.surface2,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = policyNote,
+                        style = MeroType.Caption.copy(color = colors.textMuted),
+                        modifier = Modifier.padding(MeroSpacing.md)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            MeroButton(
+                text = confirmLabel,
+                onClick = {
+                    if (useCustom) {
+                        val parsed = customAmountText.trim().toIntOrNull() ?: 0
+                        if (parsed <= 0) {
+                            customError = if (isNepali) "कम्तीमा १ राख्नुहोस्।" else "Enter 1 or greater."
+                            return@MeroButton
+                        }
+                        val sec = DisappearingMediaPresets.customDurationToSeconds(parsed, customUnit)
+                        onSelectDuration(sec)
+                    } else {
+                        onSelectDuration(selectedPresetSec)
+                    }
+                },
+                testTag = "disappearing_apply_button"
+            )
+        },
+        dismissButton = {
+            MeroSecondaryButton(
+                text = cancelLabel,
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    )
 }
 
 @Composable
 private fun ToggleRow(
     label: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null
 ) {
     val colors = LocalMeroColors.current
     Row(
@@ -766,7 +1546,11 @@ private fun ToggleRow(
                 .weight(1f)
                 .padding(end = MeroSpacing.sm)
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
+        )
     }
 }
 
@@ -800,7 +1584,8 @@ private fun PermissionStatusRow(
         )
         Surface(
             shape = RoundedCornerShape(MeroRadius.pill),
-            color = if (granted) colors.success.copy(alpha = 0.16f) else colors.primary,
+            color = if (granted) colors.surface2 else colors.primary,
+            border = if (granted) BorderStroke(1.dp, colors.success) else null,
             modifier = Modifier
                 .defaultMinSize(minHeight = 40.dp)
                 .clip(RoundedCornerShape(MeroRadius.pill))

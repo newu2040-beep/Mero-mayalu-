@@ -63,6 +63,60 @@ class MapsGroundingService {
     private val itineraryCache = ConcurrentHashMap<String, HangoutItinerary>()
     private val placesCache = ConcurrentHashMap<String, HeritagePlacesResult>()
 
+    private data class IndexedSpot(
+        val spot: VerifiedNepalSpot,
+        val searchableLower: String
+    )
+
+    private val indexedSpots: List<IndexedSpot> by lazy {
+        VERIFIED_NEPAL_SPOTS.map { spot ->
+            val blob = buildString {
+                append(spot.city).append(' ')
+                append(spot.titleEn).append(' ')
+                append(spot.titleNe).append(' ')
+                append(spot.categoryEn).append(' ')
+                append(spot.categoryNe).append(' ')
+                append(spot.foodEn).append(' ')
+                append(spot.foodNe).append(' ')
+                append(spot.activityEn).append(' ')
+                append(spot.activityNe).append(' ')
+                append(spot.activityTags.joinToString(" "))
+            }.lowercase()
+            IndexedSpot(spot = spot, searchableLower = blob)
+        }
+    }
+
+    private fun normalizedPlaceCacheKey(query: String, cityHint: String, isNepali: Boolean): String {
+        val normQ = query.trim().replace(Regex("\\s+"), " ").lowercase()
+        val normCity = cityHint.trim().replace(Regex("\\s+"), " ").lowercase()
+        return "$normQ|$normCity|$isNepali"
+    }
+
+    private fun cachePlacesResult(key: String, result: HeritagePlacesResult) {
+        if (placesCache.size >= 48) {
+            placesCache.keys.firstOrNull()?.let { placesCache.remove(it) }
+        }
+        placesCache[key] = result
+    }
+
+    fun getCachedPlacesResult(query: String, cityHint: String, isNepali: Boolean): HeritagePlacesResult? {
+        val cleanQuery = query.trim().ifBlank { cityHint }
+        val key = normalizedPlaceCacheKey(cleanQuery, cityHint, isNepali)
+        return placesCache[key]
+    }
+
+    fun buildInstantPlacesResult(
+        query: String,
+        cityHint: String,
+        isNepali: Boolean
+    ): HeritagePlacesResult {
+        val cleanQuery = query.trim().ifBlank { cityHint }
+        val key = normalizedPlaceCacheKey(cleanQuery, cityHint, isNepali)
+        placesCache[key]?.let { return it }
+        val (summary, places) = curatedPlacesForQuery(cleanQuery, cityHint, isNepali, variationCounter.get())
+        return HeritagePlacesResult(summaryText = summary, places = places)
+    }
+
     private val itinerarySchema by lazy {
         Schema.obj(
         mapOf(
@@ -238,14 +292,14 @@ class MapsGroundingService {
         isNepali: Boolean = true
     ): Result<HeritagePlacesResult> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim().ifBlank { cityHint }
-        val cacheKey = "${cleanQuery.lowercase()}|${cityHint.lowercase()}|$isNepali"
+        val cacheKey = normalizedPlaceCacheKey(cleanQuery, cityHint, isNepali)
         placesCache[cacheKey]?.let { return@withContext Result.success(it) }
         val seed = variationCounter.getAndIncrement()
 
         if (isCircuitOpen()) {
             val (curatedSummary, curatedList) = curatedPlacesForQuery(cleanQuery, cityHint, isNepali, seed)
             val result = HeritagePlacesResult(summaryText = curatedSummary, places = curatedList)
-            placesCache[cacheKey] = result
+            cachePlacesResult(cacheKey, result)
             return@withContext Result.success(result)
         }
 
@@ -294,7 +348,7 @@ class MapsGroundingService {
             val finalPlaces = groundedPlaces.ifEmpty { curatedPlaces }
             val finalSummary = summaryText.ifBlank { curatedSummary }
             val result = HeritagePlacesResult(summaryText = finalSummary, places = finalPlaces)
-            placesCache[cacheKey] = result
+            cachePlacesResult(cacheKey, result)
             Result.success(result)
         } catch (e: CancellationException) {
             throw e
@@ -302,7 +356,7 @@ class MapsGroundingService {
             tripCircuitBreaker(error)
             val (curatedSummary, curatedList) = curatedPlacesForQuery(cleanQuery, cityHint, isNepali, seed)
             val result = HeritagePlacesResult(summaryText = curatedSummary, places = curatedList)
-            placesCache[cacheKey] = result
+            cachePlacesResult(cacheKey, result)
             Result.success(result)
         }
     }
@@ -437,14 +491,49 @@ class MapsGroundingService {
     ): Pair<String, List<MapsGroundedPlace>> {
         val qLower = "$query $cityHint".lowercase()
         val normalizedCity = normalizeCityKey(if (query.isNotBlank()) "$query $cityHint" else cityHint)
+        val tokens = query.lowercase()
+            .split(Regex("[\\s,./|।]+"))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
 
-        val matchedCitySpots = VERIFIED_NEPAL_SPOTS.filter { spot ->
-            spot.city.equals(normalizedCity, ignoreCase = true) ||
-                qLower.contains(spot.city.lowercase()) ||
-                spot.titleEn.lowercase().contains(query.lowercase()) ||
-                spot.categoryEn.lowercase().contains(query.lowercase()) ||
-                spot.activityTags.any { tag -> query.contains(tag.split(" ").first(), ignoreCase = true) }
-        }.ifEmpty {
+        // Bilingual synonym expansion for Nepali/English searches (chiya/चिया, momo/मःमः, temple/मन्दिर, lakeside/ताल, heritage/सम्पदा)
+        val expandedTokens = buildSet {
+            addAll(tokens)
+            for (t in tokens) {
+                when {
+                    t.contains("चिया") || t.contains("chiya") || t.contains("tea") || t.contains("coffee") || t.contains("कफी") -> {
+                        add("chiya"); add("cafe"); add("चिया"); add("कफी")
+                    }
+                    t.contains("मःमः") || t.contains("momo") || t.contains("food") || t.contains("खाजा") -> {
+                        add("momo"); add("food"); add("मःमः"); add("खाजा")
+                    }
+                    t.contains("मन्दिर") || t.contains("temple") || t.contains("stupa") || t.contains("गुम्बा") -> {
+                        add("temple"); add("stupa"); add("मन्दिर"); add("गुम्बा"); add("peace")
+                    }
+                    t.contains("सम्पदा") || t.contains("heritage") || t.contains("durbar") || t.contains("दरबार") -> {
+                        add("heritage"); add("durbar"); add("सम्पदा"); add("दरबार")
+                    }
+                    t.contains("ताल") || t.contains("lake") || t.contains("park") || t.contains("पार्क") || t.contains("उद्यान") -> {
+                        add("lake"); add("park"); add("ताल"); add("उद्यान"); add("nature")
+                    }
+                }
+            }
+        }
+
+        val scoredSpots = indexedSpots.mapNotNull { indexed ->
+            val spot = indexed.spot
+            var score = 0
+            if (spot.city.equals(normalizedCity, ignoreCase = true)) score += 12
+            if (qLower.contains(spot.city.lowercase())) score += 8
+            expandedTokens.forEach { tok ->
+                if (indexed.searchableLower.contains(tok)) score += 5
+            }
+            if (score > 0) indexed to score else null
+        }.sortedByDescending { it.second }
+            .map { it.first.spot }
+
+        val matchedCitySpots = scoredSpots.ifEmpty {
             VERIFIED_NEPAL_SPOTS.filter { it.city.equals(normalizedCity, ignoreCase = true) }
         }.ifEmpty {
             VERIFIED_NEPAL_SPOTS

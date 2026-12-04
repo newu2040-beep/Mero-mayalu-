@@ -3,6 +3,7 @@ package com.example.feature.moments
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +66,7 @@ import com.example.core.designsystem.MeroLoadingState
 import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.TodoItem
 import com.example.core.domain.UiState
 import com.example.core.localization.AppLanguage
@@ -279,7 +281,8 @@ private fun TodoItemCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = priorityColor.copy(alpha = 0.14f)
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, priorityColor)
                     ) {
                         Text(
                             text = priorityLabel,
@@ -396,7 +399,7 @@ fun SaveTodoSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),

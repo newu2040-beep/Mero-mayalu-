@@ -3,5 +3,6 @@
     <cache-path name="camera_cache" path="camera/" />
     <cache-path name="images_cache" path="images/" />
     <cache-path name="voice_cache" path="voice/" />
+    <cache-path name="mero_media_cache" path="mero_media_cache/" />
     <cache-path name="root_cache" path="." />
 </paths>

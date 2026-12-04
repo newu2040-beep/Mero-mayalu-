@@ -2,12 +2,14 @@ package com.example.core.data
 
 import android.content.Context
 import com.example.R
+import com.example.core.domain.ActiveMatchLock
 import com.example.core.domain.BlockRecord
 import com.example.core.domain.CallSession
 import com.example.core.domain.ChatMessage
 import com.example.core.domain.Connection
 import com.example.core.domain.Conversation
 import com.example.core.domain.CulturePost
+import com.example.core.domain.CustomEventReminder
 import com.example.core.domain.HangoutItinerary
 import com.example.core.domain.InterestRequest
 import com.example.core.domain.InviteCodeRecord
@@ -19,12 +21,18 @@ import com.example.core.domain.PublicProfile
 import com.example.core.domain.ReportRecord
 import com.example.core.domain.SavedHangoutPlan
 import com.example.core.domain.SavedNote
+import com.example.core.domain.ScheduledMessage
 import com.example.core.domain.SecretCompliment
 import com.example.core.domain.TodoItem
 import com.example.core.domain.TogetherMemory
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
+import com.example.core.media.MeroStorageMediaManager
+import com.example.core.media.TrustedClock
 import com.example.core.util.LocationServiceHelper
+import com.example.core.util.MediaFormatters
+import com.example.core.util.MediaHelper
+import com.example.core.util.PreparedMediaUpload
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import java.security.SecureRandom
@@ -44,6 +52,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.io.File
 import java.util.Date
 import java.util.UUID
 
@@ -73,7 +82,13 @@ class MeroMayaluRepository(
             .snapshots()
             .map { snap ->
                 if (snap.exists()) {
-                    snap.toObject(PrivateUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val user = snap.toObject(PrivateUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    if (!snap.metadata.hasPendingWrites()) {
+                        user?.updatedAt?.let { ts ->
+                            TrustedClock.recordServerTimestamp(ts.seconds * 1000L + ts.nanoseconds / 1_000_000L)
+                        }
+                    }
+                    user
                 } else {
                     null
                 }
@@ -124,6 +139,7 @@ class MeroMayaluRepository(
                     "gender" to privateUser.gender,
                     "language" to privateUser.language,
                     "theme" to privateUser.theme,
+                    "uiStyle" to privateUser.uiStyle,
                     "fontStyle" to privateUser.fontStyle,
                     "themeMode" to privateUser.themeMode,
                     "useBikramSambat" to privateUser.useBikramSambat,
@@ -133,6 +149,11 @@ class MeroMayaluRepository(
                     "discreetNotifications" to privateUser.discreetNotifications,
                     "quietHoursEnabled" to privateUser.quietHoursEnabled,
                     "showOnlineStatus" to privateUser.showOnlineStatus,
+                    "disappearingMediaDurationSec" to privateUser.disappearingMediaDurationSec,
+                    "autoAcceptInterests" to privateUser.autoAcceptInterests,
+                    "fixedMatchEnabled" to privateUser.fixedMatchEnabled,
+                    "callAutoApproveEnabled" to privateUser.callAutoApproveEnabled,
+                    "callAutoApproveDelaySec" to privateUser.callAutoApproveDelaySec.coerceIn(1, 300),
                     "visibility" to privateUser.visibility,
                     "activeOutgoingRequestId" to "",
                     "moderationStatus" to "active",
@@ -174,6 +195,7 @@ class MeroMayaluRepository(
                     "displayName" to privateUser.displayName.trim(),
                     "language" to privateUser.language,
                     "theme" to privateUser.theme,
+                    "uiStyle" to privateUser.uiStyle,
                     "fontStyle" to privateUser.fontStyle,
                     "themeMode" to privateUser.themeMode,
                     "useBikramSambat" to privateUser.useBikramSambat,
@@ -419,10 +441,45 @@ class MeroMayaluRepository(
         )
     }
 
+    fun observeSentTargetUids(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/sentTargets"
+        emitAll(
+            db.collection("users").document(uid).collection("sentTargets")
+                .snapshots()
+                .map { snap -> snap.documents.map { it.id }.toSet() }
+                .catch { error ->
+                    logFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeActiveMatchLock(): Flow<ActiveMatchLock?> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/matchLock/active"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(ActiveMatchLock::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
     suspend fun sendInterestRequest(sender: PublicProfile, target: PublicProfile): String {
         val uid = requireUserId()
+        require(target.uid.isNotBlank() && target.uid != uid) { "Cannot send an interest request to yourself." }
         val requestId = UUID.randomUUID().toString()
         val userRef = db.collection("users").document(uid)
+        val myMatchLockRef = userRef.collection("matchLock").document("active")
+        val sentTargetRef = userRef.collection("sentTargets").document(target.uid)
         val reqRef = db.collection("interestRequests").document(requestId)
         val expiresAt = Timestamp(Date(System.currentTimeMillis() + 7L * 24L * 3600L * 1000L))
 
@@ -440,14 +497,58 @@ class MeroMayaluRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
             "expiresAt" to expiresAt
         )
+        val sentTargetPayload = mapOf(
+            "targetUid" to target.uid,
+            "requestId" to requestId,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
 
         try {
+            val userSnap = runCatching { userRef.get().await() }.getOrNull()
+            val fixedMatchOn = userSnap?.getBoolean("fixedMatchEnabled") != false
+            val myLockSnap = runCatching { myMatchLockRef.get().await() }.getOrNull()
+            if (fixedMatchOn && myLockSnap != null && myLockSnap.exists()) {
+                val lockedPartner = myLockSnap.getString("partnerName").orEmpty().ifBlank { "your match" }
+                throw IllegalStateException("Fixed Match active with $lockedPartner. You cannot send new interests while talking to your fixed match.")
+            }
+
+            // Fast pre-checks for crystal-clear UX before committing atomic batch
+            val existingLock = runCatching { sentTargetRef.get().await() }.getOrNull()
+            if (existingLock != null && existingLock.exists()) {
+                throw IllegalStateException("Interest already sent to ${target.displayName}. Multiple interests to the same profile are denied by default.")
+            }
+            val legacyPrior = runCatching {
+                db.collection("interestRequests")
+                    .whereEqualTo("fromUid", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .filter { it.getString("toUid") == target.uid }
+            }.getOrDefault(emptyList())
+            if (legacyPrior.isNotEmpty()) {
+                throw IllegalStateException("Interest already sent to ${target.displayName}. Multiple interests to the same profile are denied by default.")
+            }
+
+            val lastSentTs = userSnap?.getTimestamp("lastInterestSentAt")
+            val nowMs = TrustedClock.currentTrustedTimeMs().coerceAtLeast(System.currentTimeMillis())
+            val remainingMs = com.example.core.domain.InterestQuotaHelper.remainingDailyCooldownMs(
+                lastInterestSentAt = lastSentTs,
+                fallbackLatestOutgoingAt = null,
+                nowTrustedMs = nowMs
+            )
+            if (remainingMs > 0L) {
+                val waitLabel = com.example.core.domain.InterestQuotaHelper.formatCooldownDuration(remainingMs, isNepali = false)
+                throw IllegalStateException("Daily limit reached: you can send 1 interest per day (24h). Try again in $waitLabel.")
+            }
+
             db.runBatch { batch ->
                 batch.set(reqRef, reqPayload)
+                batch.set(sentTargetRef, sentTargetPayload)
                 batch.update(
                     userRef,
                     mapOf(
                         "activeOutgoingRequestId" to requestId,
+                        "lastInterestSentAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -455,13 +556,25 @@ class MeroMayaluRepository(
             return requestId
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.CREATE, reqRef.path, auth)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                throw IllegalStateException("Cannot send interest right now — either this member is already in an active Fixed Match, blocked, or your daily quota is active.", e)
+            }
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, reqRef.path, auth)
             throw e
         }
     }
 
-    suspend fun approveInterestRequest(request: InterestRequest, recipientProfile: PublicProfile) {
+    suspend fun approveInterestRequest(
+        request: InterestRequest,
+        recipientProfile: PublicProfile,
+        toFixedMatchEnabled: Boolean = true
+    ) {
         val uid = requireUserId()
         require(request.toUid == uid) { "Only the recipient can approve an interest request." }
         val reqRef = db.collection("interestRequests").document(request.id)
@@ -469,6 +582,8 @@ class MeroMayaluRepository(
         val members = sortedPair(request.fromUid, request.toUid)
         val connRef = db.collection("connections").document(pid)
         val convRef = db.collection("conversations").document(pid)
+        val fromLockRef = db.collection("users").document(request.fromUid).collection("matchLock").document("active")
+        val toLockRef = db.collection("users").document(request.toUid).collection("matchLock").document("active")
 
         val userAIsSender = members[0] == request.fromUid
         val userAName = if (userAIsSender) request.fromName else recipientProfile.displayName
@@ -477,6 +592,11 @@ class MeroMayaluRepository(
         val userBPhoto = if (userAIsSender) (recipientProfile.photoDataList.firstOrNull() ?: "") else request.fromPhoto
 
         try {
+            val myLockSnap = runCatching { toLockRef.get().await() }.getOrNull()
+            if (toFixedMatchEnabled && myLockSnap != null && myLockSnap.exists()) {
+                val lockedPartner = myLockSnap.getString("partnerName").orEmpty().ifBlank { "your match" }
+                throw IllegalStateException("Fixed Match already active with $lockedPartner. End that match before approving another.")
+            }
             db.runBatch { batch ->
                 batch.update(
                     reqRef,
@@ -515,8 +635,40 @@ class MeroMayaluRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                batch.set(
+                    fromLockRef,
+                    mapOf(
+                        "partnerUid" to request.toUid,
+                        "partnerName" to recipientProfile.displayName.take(60).ifBlank { "Member" },
+                        "conversationId" to pid,
+                        "connectionId" to pid,
+                        "sourceRequestId" to request.id,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (toFixedMatchEnabled && (myLockSnap == null || !myLockSnap.exists())) {
+                    batch.set(
+                        toLockRef,
+                        mapOf(
+                            "partnerUid" to request.fromUid,
+                            "partnerName" to request.fromName.take(60).ifBlank { "Member" },
+                            "conversationId" to pid,
+                            "connectionId" to pid,
+                            "sourceRequestId" to request.id,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
             }.await()
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path, auth)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                throw IllegalStateException("One of the members is already in an active Fixed Match.", e)
+            }
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, reqRef.path, auth)
@@ -654,8 +806,13 @@ class MeroMayaluRepository(
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    val list = snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    if (!snap.metadata.hasPendingWrites()) {
+                        list.maxOfOrNull { it.createdAt?.let { ts -> ts.seconds * 1000L + ts.nanoseconds / 1_000_000L } ?: 0L }
+                            ?.takeIf { it > 0L }
+                            ?.let { TrustedClock.recordServerTimestamp(it) }
+                    }
+                    list.sortedBy { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     logFlowError(error, OperationType.LIST, path, uid)
@@ -670,32 +827,74 @@ class MeroMayaluRepository(
         text: String = "",
         mediaData: String = "",
         audioDurationSec: Int = 0,
-        waveform: List<Int> = emptyList()
+        waveform: List<Int> = emptyList(),
+        mediaUrl: String = "",
+        mediaStoragePath: String = "",
+        thumbnailData: String = "",
+        thumbnailUrl: String = "",
+        thumbnailStoragePath: String = "",
+        mediaWidth: Int = 0,
+        mediaHeight: Int = 0,
+        mediaDurationMs: Long = 0L,
+        mediaMimeType: String = "",
+        mediaSizeBytes: Long = 0L,
+        mediaFileName: String = "",
+        mediaChunkCount: Int = 0,
+        disappearingDurationSec: Long = 0L,
+        messageIdOverride: String? = null
     ) {
         val uid = requireUserId()
-        val msgId = UUID.randomUUID().toString()
+        val msgId = messageIdOverride?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val convRef = db.collection("conversations").document(conversation.id)
         val msgRef = convRef.collection("messages").document(msgId)
         val members = conversation.memberUids
 
+        val effectiveDurationSec = if (audioDurationSec > 0) {
+            audioDurationSec
+        } else if (mediaDurationMs > 0L) {
+            (mediaDurationMs / 1000L).toInt().coerceAtLeast(1)
+        } else {
+            0
+        }
+
         val previewText = when (type) {
             "IMAGE" -> "📷 Photo"
-            "VIDEO" -> "🎬 Video (${audioDurationSec}s)"
-            "VOICE" -> "🎤 Voice note (${audioDurationSec}s)"
+            "STICKER" -> "✨ Sticker"
+            "VIDEO" -> "🎬 Video (${MediaFormatters.formatDurationSec(effectiveDurationSec)})"
+            "VOICE" -> "🎤 Voice note (${MediaFormatters.formatDurationSec(effectiveDurationSec)})"
+            "DOCUMENT" -> "📄 ${mediaFileName.ifBlank { "Document" }.take(60)}"
             else -> text.trim().take(200)
         }
 
-        val msgPayload = mapOf(
+        val msgPayload = mutableMapOf<String, Any?>(
             "senderUid" to uid,
             "memberUids" to members,
             "type" to type,
             "text" to text.trim().take(2000),
             "mediaData" to mediaData,
-            "audioDurationSec" to audioDurationSec,
+            "mediaUrl" to mediaUrl,
+            "mediaStoragePath" to mediaStoragePath,
+            "thumbnailData" to thumbnailData,
+            "thumbnailUrl" to thumbnailUrl,
+            "thumbnailStoragePath" to thumbnailStoragePath,
+            "mediaWidth" to mediaWidth.coerceIn(0, 16384),
+            "mediaHeight" to mediaHeight.coerceIn(0, 16384),
+            "mediaDurationMs" to mediaDurationMs.coerceIn(0L, 7200_000L),
+            "mediaMimeType" to mediaMimeType.take(120),
+            "mediaSizeBytes" to mediaSizeBytes.coerceAtLeast(0L),
+            "mediaFileName" to mediaFileName.take(240),
+            "mediaChunkCount" to mediaChunkCount.coerceIn(0, 64),
+            "audioDurationSec" to effectiveDurationSec.coerceIn(0, 7200),
             "waveform" to waveform.take(40),
+            "disappearingDurationSec" to disappearingDurationSec.coerceIn(0L, 31_536_000L),
+            "expired" to false,
             "moderationStatus" to "active",
             "createdAt" to FieldValue.serverTimestamp()
         )
+        if (disappearingDurationSec > 0L) {
+            val expMs = TrustedClock.currentTrustedTimeMs() + disappearingDurationSec * 1000L
+            msgPayload["expiresAt"] = Timestamp(Date(expMs))
+        }
 
         try {
             db.runBatch { batch ->
@@ -720,9 +919,23 @@ class MeroMayaluRepository(
     suspend fun deleteMessage(conversationId: String, message: ChatMessage) {
         val uid = requireUserId()
         require(message.senderUid == uid) { "You can only delete your own messages." }
+        deleteMessageInternal(conversationId, message, uid)
+    }
+
+    suspend fun deleteExpiredMessage(conversationId: String, message: ChatMessage) {
+        val uid = requireUserId()
+        require(uid in message.memberUids) { "Not authorized for this conversation." }
+        runCatching {
+            deleteMessageInternal(conversationId, message, uid)
+        }
+    }
+
+    private suspend fun deleteMessageInternal(conversationId: String, message: ChatMessage, uid: String) {
         val convRef = db.collection("conversations").document(conversationId)
         val msgRef = convRef.collection("messages").document(message.id)
         try {
+            MeroStorageMediaManager.deleteMessageAssets(message.mediaStoragePath, message.thumbnailStoragePath)
+            MeroStorageMediaManager.deleteMessageChunks(conversationId, message.id)
             msgRef.delete().await()
             val remaining = runCatching {
                 convRef.collection("messages")
@@ -736,8 +949,10 @@ class MeroMayaluRepository(
                 val newest = remaining.firstOrNull()
                 val newPreview = when (newest?.type) {
                     "IMAGE" -> "📷 Photo"
-                    "VIDEO" -> "🎬 Video (${newest.audioDurationSec}s)"
-                    "VOICE" -> "🎤 Voice note (${newest.audioDurationSec}s)"
+                    "STICKER" -> "✨ Sticker"
+                    "VIDEO" -> "🎬 Video (${MediaFormatters.formatDurationSec(newest.audioDurationSec)})"
+                    "VOICE" -> "🎤 Voice note (${MediaFormatters.formatDurationSec(newest.audioDurationSec)})"
+                    "DOCUMENT" -> "📄 ${newest.mediaFileName.ifBlank { "Document" }.take(60)}"
                     "TEXT" -> newest.text.trim().take(200)
                     else -> ""
                 }
@@ -795,17 +1010,53 @@ class MeroMayaluRepository(
         )
     }
 
+    suspend fun syncOwnMatchLock(
+        enabled: Boolean,
+        activeConnection: Connection? = null,
+        partnerName: String = ""
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val myLockRef = db.collection("users").document(uid).collection("matchLock").document("active")
+        runCatching {
+            val existing = myLockRef.get().await()
+            if (!enabled) {
+                if (existing.exists()) {
+                    myLockRef.delete().await()
+                }
+            } else if (activeConnection != null && activeConnection.status == "ACTIVE" && !existing.exists()) {
+                val partnerUid = activeConnection.memberUids.firstOrNull { it != uid }.orEmpty()
+                if (partnerUid.isNotBlank() && activeConnection.sourceRequestId.isNotBlank()) {
+                    myLockRef.set(
+                        mapOf(
+                            "partnerUid" to partnerUid,
+                            "partnerName" to partnerName.trim().take(60).ifBlank { "Member" },
+                            "conversationId" to activeConnection.conversationId.ifBlank { activeConnection.id },
+                            "connectionId" to activeConnection.id,
+                            "sourceRequestId" to activeConnection.sourceRequestId,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+        }
+    }
+
     suspend fun blockUser(targetUid: String) {
         val uid = requireUserId()
+        require(targetUid.isNotBlank() && targetUid != uid) { "Invalid user to block." }
         val blockId = "${uid}_${targetUid}"
         val blockRef = db.collection("blocks").document(blockId)
         val pid = pairId(uid, targetUid)
         val connRef = db.collection("connections").document(pid)
         val convRef = db.collection("conversations").document(pid)
+        val myLockRef = db.collection("users").document(uid).collection("matchLock").document("active")
+        val targetLockRef = db.collection("users").document(targetUid).collection("matchLock").document("active")
 
         try {
             val connSnap = runCatching { connRef.get().await() }.getOrNull()
             val convSnap = runCatching { convRef.get().await() }.getOrNull()
+            val myLockSnap = runCatching { myLockRef.get().await() }.getOrNull()
+            val wasActiveConnection = connSnap != null && connSnap.exists() && connSnap.getString("status") == "ACTIVE"
             db.runBatch { batch ->
                 batch.set(
                     blockRef,
@@ -827,11 +1078,57 @@ class MeroMayaluRepository(
                         mapOf("status" to "BLOCKED", "updatedAt" to FieldValue.serverTimestamp())
                     )
                 }
+                if (myLockSnap != null && myLockSnap.exists() && myLockSnap.getString("partnerUid") == targetUid) {
+                    batch.delete(myLockRef)
+                }
             }.await()
+            if (wasActiveConnection) {
+                runCatching { targetLockRef.delete().await() }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, blockRef.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun unmatchConnection(conversationId: String, partnerUid: String) {
+        val uid = requireUserId()
+        val pid = conversationId.ifBlank { pairId(uid, partnerUid) }
+        val connRef = db.collection("connections").document(pid)
+        val convRef = db.collection("conversations").document(pid)
+        val myLockRef = db.collection("users").document(uid).collection("matchLock").document("active")
+        val partnerLockRef = db.collection("users").document(partnerUid).collection("matchLock").document("active")
+        try {
+            val connSnap = runCatching { connRef.get().await() }.getOrNull()
+            val convSnap = runCatching { convRef.get().await() }.getOrNull()
+            val myLockSnap = runCatching { myLockRef.get().await() }.getOrNull()
+            val wasActiveConnection = connSnap != null && connSnap.exists() && connSnap.getString("status") == "ACTIVE"
+            db.runBatch { batch ->
+                if (connSnap != null && connSnap.exists()) {
+                    batch.update(
+                        connRef,
+                        mapOf("status" to "ENDED", "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                if (convSnap != null && convSnap.exists()) {
+                    batch.update(
+                        convRef,
+                        mapOf("status" to "ENDED", "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                if (myLockSnap != null && myLockSnap.exists()) {
+                    batch.delete(myLockRef)
+                }
+            }.await()
+            if (wasActiveConnection) {
+                runCatching { partnerLockRef.delete().await() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, connRef.path, auth)
             throw e
         }
     }
@@ -1680,13 +1977,17 @@ class MeroMayaluRepository(
         callerPhoto: String,
         calleeUid: String,
         calleeName: String,
-        calleePhoto: String
+        calleePhoto: String,
+        autoApproveEnabled: Boolean = false,
+        autoApproveDelaySec: Int = 5
     ): String {
         val uid = requireUserId()
         require(calleeUid.isNotBlank() && calleeUid != uid) { "Invalid call recipient." }
         val callId = UUID.randomUUID().toString()
         val ref = db.collection("callSessions").document(callId)
         val members = sortedPair(uid, calleeUid)
+        val clampedDelay = autoApproveDelaySec.coerceIn(1, 300)
+        val autoAtMs = if (autoApproveEnabled) System.currentTimeMillis() + clampedDelay * 1000L else 0L
         val payload = mapOf(
             "conversationId" to conversationId.ifBlank { pairId(uid, calleeUid) },
             "callerUid" to uid,
@@ -1697,6 +1998,11 @@ class MeroMayaluRepository(
             "calleePhoto" to calleePhoto,
             "memberUids" to members,
             "status" to "RINGING",
+            "callerApproved" to false,
+            "calleeApproved" to false,
+            "autoApproveEnabled" to autoApproveEnabled,
+            "autoApproveDelaySec" to clampedDelay,
+            "autoApproveAtMs" to autoAtMs,
             "callerAudioChunk" to "",
             "calleeAudioChunk" to "",
             "callerSeq" to 0,
@@ -1711,6 +2017,39 @@ class MeroMayaluRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, ref.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun approveCallSide(callId: String, isCaller: Boolean) {
+        val uid = requireUserId()
+        val ref = db.collection("callSessions").document(callId)
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction null
+                val status = snap.getString("status") ?: "RINGING"
+                if (status != "RINGING") return@runTransaction null
+                val callerUid = snap.getString("callerUid") ?: ""
+                val calleeUid = snap.getString("calleeUid") ?: ""
+                val amCaller = uid == callerUid && isCaller
+                val amCallee = uid == calleeUid && !isCaller
+                if (!amCaller && !amCallee) return@runTransaction null
+                val nextCallerApproved = if (amCaller) true else (snap.getBoolean("callerApproved") == true)
+                val nextCalleeApproved = if (amCallee) true else (snap.getBoolean("calleeApproved") == true)
+                val bothApproved = nextCallerApproved && nextCalleeApproved
+                val updates = mutableMapOf<String, Any>(
+                    if (amCaller) "callerApproved" to true else "calleeApproved" to true,
+                    "status" to if (bothApproved) "ACCEPTED" else "RINGING",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.update(ref, updates)
+                null
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path, auth)
             throw e
         }
     }
@@ -1760,6 +2099,524 @@ class MeroMayaluRepository(
             )
         }
         runCatching { ref.update(updates).await() }
+    }
+
+    // --- SCHEDULED CHAT MESSAGES ---
+    fun observeScheduledMessages(): Flow<List<ScheduledMessage>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/scheduledMessages"
+        emitAll(
+            db.collection("users").document(uid).collection("scheduledMessages")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ScheduledMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.scheduledForMs }
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    enum class DispatchOutcome {
+        SENT,
+        SKIPPED,
+        RETRY,
+        PERMANENT_FAILED
+    }
+
+    suspend fun fetchPendingScheduledMessagesOnce(uid: String): List<ScheduledMessage> {
+        return runCatching {
+            db.collection("users").document(uid).collection("scheduledMessages")
+                .whereIn("status", listOf("PENDING", "SENDING"))
+                .get()
+                .await()
+                .toObjects(ScheduledMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun scheduleChatMessage(
+        conversationId: String,
+        partnerUid: String,
+        partnerName: String,
+        text: String,
+        scheduledForMs: Long,
+        delayLabel: String,
+        type: String = "TEXT",
+        localMediaPath: String = "",
+        mediaMimeType: String = "",
+        mediaFileName: String = "",
+        mediaDurationMs: Long = 0L,
+        mediaSizeBytes: Long = 0L,
+        mediaWidth: Int = 0,
+        mediaHeight: Int = 0,
+        thumbnailData: String = "",
+        audioDurationSec: Int = 0,
+        waveform: List<Int> = emptyList(),
+        msgIdOverride: String? = null
+    ): String {
+        val uid = requireUserId()
+        val cleanType = type.uppercase().takeIf { it in setOf("TEXT", "IMAGE", "VIDEO", "VOICE") } ?: "TEXT"
+        val cleanText = text.trim().take(2000)
+        if (cleanType == "TEXT") {
+            require(cleanText.isNotEmpty()) { "Scheduled message text cannot be empty." }
+        } else {
+            require(localMediaPath.isNotBlank()) { "Scheduled media file path missing." }
+            require(mediaSizeBytes in 1L..MediaHelper.MAX_SCHEDULED_MEDIA_BYTES) {
+                "Choose a media file under 20 MB."
+            }
+        }
+        require(scheduledForMs > 0L) { "Schedule time must be valid." }
+        val msgId = msgIdOverride?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val ref = db.collection("users").document(uid).collection("scheduledMessages").document(msgId)
+        val payload = hashMapOf<String, Any?>(
+            "conversationId" to conversationId,
+            "partnerUid" to partnerUid,
+            "partnerName" to partnerName.take(60),
+            "type" to cleanType,
+            "text" to cleanText,
+            "localMediaPath" to localMediaPath.take(500),
+            "mediaMimeType" to mediaMimeType.take(120),
+            "mediaFileName" to mediaFileName.take(240),
+            "mediaDurationMs" to mediaDurationMs.coerceIn(0L, 7200_000L),
+            "mediaSizeBytes" to mediaSizeBytes.coerceIn(0L, MediaHelper.MAX_SCHEDULED_MEDIA_BYTES),
+            "mediaWidth" to mediaWidth.coerceIn(0, 16384),
+            "mediaHeight" to mediaHeight.coerceIn(0, 16384),
+            "thumbnailData" to thumbnailData.take(290_000),
+            "audioDurationSec" to audioDurationSec.coerceIn(0, 7200),
+            "waveform" to waveform.take(40),
+            "retryCount" to 0,
+            "scheduledForMs" to scheduledForMs,
+            "delayLabel" to delayLabel.take(80),
+            "status" to "PENDING",
+            "errorMessage" to "",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            ref.set(payload).await()
+            return msgId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun updateScheduledMessage(
+        msg: ScheduledMessage,
+        newText: String,
+        newScheduledForMs: Long,
+        newDelayLabel: String
+    ) {
+        val uid = requireUserId()
+        val cleanText = newText.trim().take(2000)
+        if (msg.type == "TEXT") {
+            require(cleanText.isNotEmpty()) { "Scheduled message text cannot be empty." }
+        }
+        require(newScheduledForMs > 0L) { "Schedule time must be valid." }
+        val ref = db.collection("users").document(uid).collection("scheduledMessages").document(msg.id)
+        try {
+            ref.update(
+                mapOf(
+                    "text" to cleanText,
+                    "scheduledForMs" to newScheduledForMs,
+                    "delayLabel" to newDelayLabel.take(80),
+                    "status" to "PENDING",
+                    "retryCount" to 0,
+                    "errorMessage" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun cancelScheduledMessage(msgId: String, localMediaPath: String = "") {
+        val uid = requireUserId()
+        val ref = db.collection("users").document(uid).collection("scheduledMessages").document(msgId)
+        try {
+            ref.update(
+                mapOf(
+                    "status" to "CANCELLED",
+                    "errorMessage" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            MediaHelper.deleteScheduledMediaFile(localMediaPath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun dispatchScheduledMessage(
+        msg: ScheduledMessage,
+        context: Context? = null
+    ): DispatchOutcome {
+        val uid = auth.currentUser?.uid ?: return DispatchOutcome.SKIPPED
+        val schedRef = db.collection("users").document(uid).collection("scheduledMessages").document(msg.id)
+        val convRef = db.collection("conversations").document(msg.conversationId)
+        val deterministicMsgId = "sched_${msg.id}"
+        var claimedLock = false
+
+        try {
+            // 1. Idempotency check: if message was already written on an earlier attempt, seal as SENT and clean up
+            val existingMsgSnap = runCatching {
+                convRef.collection("messages").document(deterministicMsgId).get().await()
+            }.getOrNull()
+            if (existingMsgSnap != null && existingMsgSnap.exists()) {
+                runCatching {
+                    schedRef.update(
+                        mapOf(
+                            "status" to "SENT",
+                            "sentAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                            "errorMessage" to ""
+                        )
+                    ).await()
+                }
+                MediaHelper.deleteScheduledMediaFile(msg.localMediaPath)
+                return DispatchOutcome.SENT
+            }
+
+            // 2. Atomically claim PENDING -> SENDING (also recover stale SENDING locks older than 3 minutes)
+            val staleThresholdMs = System.currentTimeMillis() - 180_000L
+            claimedLock = db.runTransaction { tx ->
+                val snap = tx.get(schedRef)
+                if (!snap.exists()) return@runTransaction false
+                val curStatus = snap.getString("status") ?: ""
+                val updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                val canClaim = curStatus == "PENDING" ||
+                    (curStatus == "SENDING" && updatedAtMs in 1L until staleThresholdMs)
+                if (!canClaim) return@runTransaction false
+                tx.update(
+                    schedRef,
+                    mapOf(
+                        "status" to "SENDING",
+                        "errorMessage" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                true
+            }.await()
+            if (!claimedLock) return DispatchOutcome.SKIPPED
+
+            // 3. Validate conversation state
+            val convSnap = convRef.get().await()
+            val conversation = convSnap.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (conversation == null || conversation.status == "BLOCKED" || conversation.status == "ENDED") {
+                runCatching {
+                    schedRef.update(
+                        mapOf(
+                            "status" to "FAILED",
+                            "errorMessage" to "Conversation unavailable or ended",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                MediaHelper.deleteScheduledMediaFile(msg.localMediaPath)
+                return DispatchOutcome.PERMANENT_FAILED
+            }
+
+            // 4. Send either TEXT or staged scheduled MEDIA (IMAGE / VIDEO / VOICE)
+            when (msg.type.uppercase()) {
+                "IMAGE", "VIDEO" -> {
+                    val mediaFile = File(msg.localMediaPath)
+                    if (msg.localMediaPath.isBlank() || !mediaFile.exists() || mediaFile.length() <= 0L) {
+                        runCatching {
+                            schedRef.update(
+                                mapOf(
+                                    "status" to "FAILED",
+                                    "errorMessage" to "Scheduled media file is unavailable",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                        return DispatchOutcome.PERMANENT_FAILED
+                    }
+
+                    val thumbBytes = msg.thumbnailData
+                        .substringAfter("base64,", "")
+                        .takeIf { it.isNotBlank() }
+                        ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
+                        ?: ByteArray(0)
+                    val prepared = PreparedMediaUpload(
+                        stagedFile = mediaFile,
+                        fileName = msg.mediaFileName.ifBlank { if (msg.type == "VIDEO") "scheduled_video.mp4" else "scheduled_photo.jpg" },
+                        mimeType = msg.mediaMimeType.ifBlank { if (msg.type == "VIDEO") "video/mp4" else "image/jpeg" },
+                        sizeBytes = mediaFile.length(),
+                        width = msg.mediaWidth,
+                        height = msg.mediaHeight,
+                        durationMs = msg.mediaDurationMs,
+                        thumbnailDataUri = msg.thumbnailData,
+                        thumbnailBytes = thumbBytes,
+                        inlineFallbackDataUri = if (msg.type == "IMAGE" && mediaFile.length() <= 450_000L) {
+                            val b64 = android.util.Base64.encodeToString(mediaFile.readBytes(), android.util.Base64.NO_WRAP)
+                            "data:${msg.mediaMimeType.ifBlank { "image/jpeg" }};base64,$b64"
+                        } else ""
+                    )
+
+                    val uploadResult = MeroStorageMediaManager.uploadMessageMedia(
+                        context = context,
+                        conversationId = conversation.id,
+                        messageId = deterministicMsgId,
+                        senderUid = uid,
+                        memberUids = conversation.memberUids,
+                        prepared = prepared
+                    )
+
+                    if (uploadResult.isSuccess) {
+                        val paths = uploadResult.getOrThrow()
+                        sendMessage(
+                            conversation = conversation,
+                            type = msg.type.uppercase(),
+                            text = msg.text,
+                            mediaData = "",
+                            audioDurationSec = msg.audioDurationSec,
+                            mediaUrl = paths.mediaUrl,
+                            mediaStoragePath = paths.mediaStoragePath,
+                            thumbnailData = msg.thumbnailData,
+                            thumbnailUrl = paths.thumbnailUrl,
+                            thumbnailStoragePath = paths.thumbnailStoragePath,
+                            mediaWidth = msg.mediaWidth,
+                            mediaHeight = msg.mediaHeight,
+                            mediaDurationMs = msg.mediaDurationMs,
+                            mediaMimeType = prepared.mimeType,
+                            mediaSizeBytes = prepared.sizeBytes,
+                            mediaFileName = prepared.fileName,
+                            mediaChunkCount = paths.mediaChunkCount,
+                            messageIdOverride = deterministicMsgId
+                        )
+                    } else if (prepared.inlineFallbackDataUri.isNotBlank()) {
+                        sendMessage(
+                            conversation = conversation,
+                            type = msg.type.uppercase(),
+                            text = msg.text,
+                            mediaData = prepared.inlineFallbackDataUri,
+                            audioDurationSec = msg.audioDurationSec,
+                            thumbnailData = msg.thumbnailData,
+                            mediaWidth = msg.mediaWidth,
+                            mediaHeight = msg.mediaHeight,
+                            mediaDurationMs = msg.mediaDurationMs,
+                            mediaMimeType = prepared.mimeType,
+                            mediaSizeBytes = prepared.sizeBytes,
+                            mediaFileName = prepared.fileName,
+                            messageIdOverride = deterministicMsgId
+                        )
+                    } else {
+                        throw uploadResult.exceptionOrNull() ?: IllegalStateException("Upload failed")
+                    }
+
+                    if (context != null && mediaFile.exists()) {
+                        val defaultExt = if (msg.type.uppercase() == "VIDEO") "mp4" else "jpg"
+                        val ext = MediaFormatters.extensionForMime(msg.mediaMimeType, defaultExt)
+                        MeroStorageMediaManager.cacheLocalMediaCopy(context, deterministicMsgId, ext, mediaFile)
+                    }
+                }
+                "VOICE" -> {
+                    val voiceFile = File(msg.localMediaPath)
+                    if (msg.localMediaPath.isBlank() || !voiceFile.exists() || voiceFile.length() <= 0L) {
+                        runCatching {
+                            schedRef.update(
+                                mapOf(
+                                    "status" to "FAILED",
+                                    "errorMessage" to "Scheduled voice note file is unavailable",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                        return DispatchOutcome.PERMANENT_FAILED
+                    }
+
+                    var mediaUrl = ""
+                    var mediaStoragePath = ""
+                    var mediaChunkCount = 0
+                    var mediaData = ""
+
+                    val upload = MeroStorageMediaManager.uploadVoiceFile(
+                        context = context,
+                        conversationId = conversation.id,
+                        messageId = deterministicMsgId,
+                        senderUid = uid,
+                        memberUids = conversation.memberUids,
+                        audioFile = voiceFile
+                    )
+                    if (upload.isSuccess) {
+                        val paths = upload.getOrThrow()
+                        mediaUrl = paths.mediaUrl
+                        mediaStoragePath = paths.mediaStoragePath
+                        mediaChunkCount = paths.mediaChunkCount
+                    } else if (voiceFile.length() <= 450_000L) {
+                        val b64 = android.util.Base64.encodeToString(voiceFile.readBytes(), android.util.Base64.NO_WRAP)
+                        mediaData = "data:audio/mp4;base64,$b64"
+                    } else {
+                        throw upload.exceptionOrNull() ?: IllegalStateException("Voice upload failed")
+                    }
+
+                    sendMessage(
+                        conversation = conversation,
+                        type = "VOICE",
+                        text = msg.text,
+                        mediaData = mediaData,
+                        audioDurationSec = msg.audioDurationSec.coerceAtLeast(1),
+                        waveform = msg.waveform,
+                        mediaUrl = mediaUrl,
+                        mediaStoragePath = mediaStoragePath,
+                        mediaDurationMs = msg.mediaDurationMs.coerceAtLeast(1000L),
+                        mediaMimeType = "audio/mp4",
+                        mediaSizeBytes = voiceFile.length(),
+                        mediaFileName = msg.mediaFileName.ifBlank { "MeroMayalu_Voice_${deterministicMsgId.take(6)}.m4a" },
+                        mediaChunkCount = mediaChunkCount,
+                        messageIdOverride = deterministicMsgId
+                    )
+                    if (context != null && voiceFile.exists()) {
+                        MeroStorageMediaManager.cacheLocalMediaCopy(context, deterministicMsgId, "m4a", voiceFile)
+                    }
+                }
+                else -> {
+                    sendMessage(
+                        conversation = conversation,
+                        type = "TEXT",
+                        text = msg.text,
+                        messageIdOverride = deterministicMsgId
+                    )
+                }
+            }
+
+            // 5. Mark SENT cleanly and delete staged temporary file
+            runCatching {
+                schedRef.update(
+                    mapOf(
+                        "status" to "SENT",
+                        "sentAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "errorMessage" to ""
+                    )
+                ).await()
+            }
+            MediaHelper.deleteScheduledMediaFile(msg.localMediaPath)
+            return DispatchOutcome.SENT
+        } catch (e: CancellationException) {
+            if (claimedLock) {
+                runCatching {
+                    schedRef.update(
+                        mapOf(
+                            "status" to "PENDING",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            throw e
+        } catch (e: Exception) {
+            val isPermanent = (e is FirebaseFirestoreException &&
+                e.code in setOf(
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                    FirebaseFirestoreException.Code.INVALID_ARGUMENT,
+                    FirebaseFirestoreException.Code.NOT_FOUND
+                )) || msg.retryCount >= 5
+            val nextStatus = if (isPermanent) "FAILED" else "PENDING"
+            runCatching {
+                schedRef.update(
+                    mapOf(
+                        "status" to nextStatus,
+                        "retryCount" to (msg.retryCount + 1).coerceAtMost(20),
+                        "errorMessage" to (e.localizedMessage ?: "Waiting for network").take(280),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            return if (isPermanent) DispatchOutcome.PERMANENT_FAILED else DispatchOutcome.RETRY
+        }
+    }
+
+    // --- CUSTOM EVENT REMINDERS ---
+    fun observeCustomReminders(): Flow<List<CustomEventReminder>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/customReminders"
+        emitAll(
+            db.collection("users").document(uid).collection("customReminders")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CustomEventReminder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareBy<CustomEventReminder> { it.triggered }.thenBy { it.remindAtMs })
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun fetchPendingCustomRemindersOnce(uid: String): List<CustomEventReminder> {
+        return runCatching {
+            db.collection("users").document(uid).collection("customReminders")
+                .whereEqualTo("triggered", false)
+                .get()
+                .await()
+                .toObjects(CustomEventReminder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveCustomReminder(
+        title: String,
+        notes: String,
+        category: String,
+        remindAtMs: Long
+    ): String {
+        val uid = requireUserId()
+        val cleanTitle = title.trim().take(140)
+        require(cleanTitle.isNotEmpty()) { "Event reminder title cannot be empty." }
+        require(remindAtMs > 0L) { "Reminder time must be valid." }
+        val remId = UUID.randomUUID().toString()
+        val ref = db.collection("users").document(uid).collection("customReminders").document(remId)
+        val payload = mapOf(
+            "title" to cleanTitle,
+            "notes" to notes.trim().take(500),
+            "category" to category.trim().take(40).ifBlank { "Meetup" },
+            "remindAtMs" to remindAtMs,
+            "triggered" to false,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            ref.set(payload).await()
+            return remId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun markCustomReminderTriggered(reminderId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val ref = db.collection("users").document(uid).collection("customReminders").document(reminderId)
+        runCatching {
+            ref.update(mapOf("triggered" to true)).await()
+        }
+    }
+
+    suspend fun deleteCustomReminder(reminderId: String) {
+        val uid = requireUserId()
+        val ref = db.collection("users").document(uid).collection("customReminders").document(reminderId)
+        try {
+            ref.delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path, auth)
+            throw e
+        }
     }
 
     private fun logFlowError(

@@ -44,9 +44,11 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'uid', 'displayName', 'dateOfBirthPrivate', 'age', 'ageVerified', 'gender',
-               'language', 'theme', 'fontStyle', 'themeMode', 'useBikramSambat', 'reducedMotion',
+               'language', 'theme', 'uiStyle', 'fontStyle', 'themeMode', 'useBikramSambat', 'reducedMotion',
                'discoveryRadiusKm', 'notificationsEnabled', 'discreetNotifications',
-               'quietHoursEnabled', 'showOnlineStatus', 'visibility', 'activeOutgoingRequestId',
+               'quietHoursEnabled', 'showOnlineStatus', 'disappearingMediaDurationSec',
+               'autoAcceptInterests', 'fixedMatchEnabled', 'callAutoApproveEnabled', 'callAutoApproveDelaySec',
+               'visibility', 'activeOutgoingRequestId', 'lastInterestSentAt',
                'moderationStatus', 'acceptedTermsAt', 'createdAt', 'updatedAt'
              ]) &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -57,6 +59,7 @@ service cloud.firestore {
              (data.gender == 'Male' || data.gender == 'Female') &&
              (data.language == 'ne' || data.language == 'en') &&
              data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 40 &&
+             (!('uiStyle' in data) || (data.uiStyle is string && data.uiStyle.size() >= 1 && data.uiStyle.size() <= 40)) &&
              (!('fontStyle' in data) || (data.fontStyle is string && data.fontStyle.size() >= 1 && data.fontStyle.size() <= 40)) &&
              (data.themeMode == 'system' || data.themeMode == 'light' || data.themeMode == 'dark') &&
              data.useBikramSambat is bool &&
@@ -66,8 +69,16 @@ service cloud.firestore {
              data.discreetNotifications is bool &&
              data.quietHoursEnabled is bool &&
              (!('showOnlineStatus' in data) || data.showOnlineStatus is bool) &&
+             (!('disappearingMediaDurationSec' in data) ||
+              (data.disappearingMediaDurationSec is int && data.disappearingMediaDurationSec >= 0 && data.disappearingMediaDurationSec <= 31536000)) &&
+             (!('autoAcceptInterests' in data) || data.autoAcceptInterests is bool) &&
+             (!('fixedMatchEnabled' in data) || data.fixedMatchEnabled is bool) &&
+             (!('callAutoApproveEnabled' in data) || data.callAutoApproveEnabled is bool) &&
+             (!('callAutoApproveDelaySec' in data) ||
+              (data.callAutoApproveDelaySec is int && data.callAutoApproveDelaySec >= 1 && data.callAutoApproveDelaySec <= 300)) &&
              (data.visibility == 'visible' || data.visibility == 'paused') &&
              data.activeOutgoingRequestId is string && data.activeOutgoingRequestId.size() <= 128 &&
+             (!('lastInterestSentAt' in data) || data.lastInterestSentAt == null || (data.lastInterestSentAt is timestamp && data.lastInterestSentAt <= request.time)) &&
              (data.moderationStatus == 'active' || data.moderationStatus == 'restricted' || data.moderationStatus == 'suspended') &&
              data.acceptedTermsAt is timestamp && data.acceptedTermsAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -268,7 +279,7 @@ service cloud.firestore {
              data.userBName is string && data.userBName.size() <= 60 &&
              data.userBPhoto is string && data.userBPhoto.size() <= 500000 &&
              isValidId(data.connectionId) &&
-             (data.status == 'ACTIVE' || data.status == 'MUTED' || data.status == 'BLOCKED') &&
+             (data.status == 'ACTIVE' || data.status == 'MUTED' || data.status == 'BLOCKED' || data.status == 'ENDED') &&
              data.lastMessageText is string && data.lastMessageText.size() <= 200 &&
              data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -277,21 +288,44 @@ service cloud.firestore {
 
     function isValidMessage(data) {
       return data.keys().hasAll(['senderUid', 'memberUids', 'type', 'text', 'mediaData', 'audioDurationSec', 'waveform', 'moderationStatus', 'createdAt']) &&
-             data.keys().hasOnly(['senderUid', 'memberUids', 'type', 'text', 'mediaData', 'audioDurationSec', 'waveform', 'moderationStatus', 'createdAt']) &&
+             data.keys().hasOnly([
+               'senderUid', 'memberUids', 'type', 'text', 'mediaData',
+               'mediaUrl', 'mediaStoragePath', 'thumbnailData', 'thumbnailUrl', 'thumbnailStoragePath',
+               'mediaWidth', 'mediaHeight', 'mediaDurationMs', 'mediaMimeType', 'mediaSizeBytes', 'mediaFileName',
+               'mediaChunkCount', 'audioDurationSec', 'waveform', 'disappearingDurationSec', 'expiresAt', 'expired',
+               'moderationStatus', 'createdAt'
+             ]) &&
              isValidId(data.senderUid) &&
              data.memberUids is list && data.memberUids.size() == 2 &&
              data.memberUids[0] is string && data.memberUids[1] is string &&
-             (data.type == 'TEXT' || data.type == 'IMAGE' || data.type == 'VOICE' || data.type == 'VIDEO') &&
+             (data.type == 'TEXT' || data.type == 'IMAGE' || data.type == 'STICKER' || data.type == 'VOICE' || data.type == 'VIDEO' || data.type == 'DOCUMENT') &&
              data.text is string && data.text.size() <= 2000 &&
              data.mediaData is string && data.mediaData.size() <= 750000 &&
-             data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60 &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2000)) &&
+             (!('mediaStoragePath' in data) || (data.mediaStoragePath is string && data.mediaStoragePath.size() <= 500)) &&
+             (!('thumbnailData' in data) || (data.thumbnailData is string && data.thumbnailData.size() <= 300000)) &&
+             (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2000)) &&
+             (!('thumbnailStoragePath' in data) || (data.thumbnailStoragePath is string && data.thumbnailStoragePath.size() <= 500)) &&
+             (!('mediaWidth' in data) || (data.mediaWidth is int && data.mediaWidth >= 0 && data.mediaWidth <= 16384)) &&
+             (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 0 && data.mediaHeight <= 16384)) &&
+             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 7200000)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 536870912)) &&
+             (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 240)) &&
+             (!('mediaChunkCount' in data) || (data.mediaChunkCount is int && data.mediaChunkCount >= 0 && data.mediaChunkCount <= 64)) &&
+             data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 7200 &&
              data.waveform is list && data.waveform.size() <= 40 &&
+             (!('disappearingDurationSec' in data) || (data.disappearingDurationSec is int && data.disappearingDurationSec >= 0 && data.disappearingDurationSec <= 31536000)) &&
+             (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+             (!('expired' in data) || data.expired is bool) &&
              data.moderationStatus == 'active' &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              ((data.type == 'TEXT' && data.text.size() >= 1) ||
-              (data.type == 'IMAGE' && data.mediaData.size() >= 1) ||
-              (data.type == 'VOICE' && data.mediaData.size() >= 1 && data.audioDurationSec >= 1) ||
-              (data.type == 'VIDEO' && data.mediaData.size() >= 1));
+              (data.type == 'IMAGE' && (data.mediaData.size() >= 1 || (('mediaUrl' in data) && data.mediaUrl.size() >= 1) || (('mediaChunkCount' in data) && data.mediaChunkCount >= 1))) ||
+              (data.type == 'STICKER' && (data.mediaData.size() >= 1 || (('mediaUrl' in data) && data.mediaUrl.size() >= 1) || (('mediaChunkCount' in data) && data.mediaChunkCount >= 1))) ||
+              (data.type == 'VOICE' && (data.mediaData.size() >= 1 || (('mediaUrl' in data) && data.mediaUrl.size() >= 1) || (('mediaChunkCount' in data) && data.mediaChunkCount >= 1)) && (data.audioDurationSec >= 1 || (('mediaDurationMs' in data) && data.mediaDurationMs >= 1))) ||
+              (data.type == 'VIDEO' && (data.mediaData.size() >= 1 || (('mediaUrl' in data) && data.mediaUrl.size() >= 1) || (('mediaChunkCount' in data) && data.mediaChunkCount >= 1))) ||
+              (data.type == 'DOCUMENT' && (data.mediaData.size() >= 1 || (('mediaUrl' in data) && data.mediaUrl.size() >= 1) || (('mediaChunkCount' in data) && data.mediaChunkCount >= 1))));
     }
 
     function isValidTogetherMemory(data) {
@@ -324,7 +358,9 @@ service cloud.firestore {
              data.keys().hasOnly([
                'conversationId', 'callerUid', 'callerName', 'callerPhoto',
                'calleeUid', 'calleeName', 'calleePhoto', 'memberUids',
-               'status', 'callerAudioChunk', 'calleeAudioChunk',
+               'status', 'callerApproved', 'calleeApproved',
+               'autoApproveEnabled', 'autoApproveDelaySec', 'autoApproveAtMs',
+               'callerAudioChunk', 'calleeAudioChunk',
                'callerSeq', 'calleeSeq', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.conversationId) &&
@@ -337,12 +373,90 @@ service cloud.firestore {
              (data.callerUid in data.memberUids) && (data.calleeUid in data.memberUids) &&
              (data.status == 'RINGING' || data.status == 'ACCEPTED' || data.status == 'DECLINED' ||
               data.status == 'ENDED' || data.status == 'MISSED' || data.status == 'BUSY') &&
+             (!('callerApproved' in data) || data.callerApproved is bool) &&
+             (!('calleeApproved' in data) || data.calleeApproved is bool) &&
+             (!('autoApproveEnabled' in data) || data.autoApproveEnabled is bool) &&
+             (!('autoApproveDelaySec' in data) || (data.autoApproveDelaySec is int && data.autoApproveDelaySec >= 0 && data.autoApproveDelaySec <= 300)) &&
+             (!('autoApproveAtMs' in data) || (data.autoApproveAtMs is int && data.autoApproveAtMs >= 0)) &&
              data.callerAudioChunk is string && data.callerAudioChunk.size() <= 65000 &&
              data.calleeAudioChunk is string && data.calleeAudioChunk.size() <= 65000 &&
              data.callerSeq is int && data.callerSeq >= 0 &&
              data.calleeSeq is int && data.calleeSeq >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatchLock(data) {
+      return data.keys().hasAll([
+               'partnerUid', 'partnerName', 'conversationId',
+               'connectionId', 'sourceRequestId', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'partnerUid', 'partnerName', 'conversationId',
+               'connectionId', 'sourceRequestId', 'createdAt'
+             ]) &&
+             isValidId(data.partnerUid) &&
+             data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 60 &&
+             isValidId(data.conversationId) &&
+             isValidId(data.connectionId) &&
+             isValidId(data.sourceRequestId) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidScheduledMessage(data) {
+      let msgType = ('type' in data) ? data.type : 'TEXT';
+      return data.keys().hasAll([
+               'conversationId', 'partnerUid', 'partnerName', 'text',
+               'scheduledForMs', 'delayLabel', 'status', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'conversationId', 'partnerUid', 'partnerName', 'text',
+               'type', 'localMediaPath', 'mediaMimeType', 'mediaFileName',
+               'mediaDurationMs', 'mediaSizeBytes', 'mediaWidth', 'mediaHeight',
+               'thumbnailData', 'audioDurationSec', 'waveform', 'retryCount',
+               'scheduledForMs', 'delayLabel', 'status', 'errorMessage',
+               'createdAt', 'sentAt', 'updatedAt'
+             ]) &&
+             isValidId(data.conversationId) &&
+             isValidId(data.partnerUid) &&
+             data.partnerName is string && data.partnerName.size() <= 60 &&
+             (msgType == 'TEXT' || msgType == 'IMAGE' || msgType == 'VIDEO' || msgType == 'VOICE') &&
+             data.text is string && data.text.size() <= 2000 &&
+             (!('localMediaPath' in data) || (data.localMediaPath is string && data.localMediaPath.size() <= 500)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
+             (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 240)) &&
+             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 7200000)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 20971520)) &&
+             (!('mediaWidth' in data) || (data.mediaWidth is int && data.mediaWidth >= 0 && data.mediaWidth <= 16384)) &&
+             (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 0 && data.mediaHeight <= 16384)) &&
+             (!('thumbnailData' in data) || (data.thumbnailData is string && data.thumbnailData.size() <= 300000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 7200)) &&
+             (!('waveform' in data) || (data.waveform is list && data.waveform.size() <= 40)) &&
+             (!('retryCount' in data) || (data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 20)) &&
+             ((msgType == 'TEXT' && data.text.size() >= 1) ||
+              (msgType != 'TEXT' && ('localMediaPath' in data) && data.localMediaPath.size() >= 1)) &&
+             data.scheduledForMs is int && data.scheduledForMs > 0 &&
+             data.delayLabel is string && data.delayLabel.size() <= 80 &&
+             (data.status == 'PENDING' || data.status == 'SENDING' || data.status == 'SENT' || data.status == 'CANCELLED' || data.status == 'FAILED') &&
+             (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('sentAt' in data) || data.sentAt == null || (data.sentAt is timestamp && data.sentAt <= request.time)) &&
+             (!('updatedAt' in data) || data.updatedAt == null || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidCustomReminder(data) {
+      return data.keys().hasAll([
+               'title', 'notes', 'category', 'remindAtMs', 'triggered', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'notes', 'category', 'remindAtMs', 'triggered', 'createdAt'
+             ]) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.remindAtMs is int && data.remindAtMs > 0 &&
+             data.triggered is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidMeetupInvitation(data) {
@@ -450,14 +564,23 @@ service cloud.firestore {
                          // Action A: Normal preference/profile update without altering activeOutgoingRequestId
                           (incoming().activeOutgoingRequestId == existing().activeOutgoingRequestId &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'displayName', 'language', 'theme', 'fontStyle', 'themeMode', 'useBikramSambat',
+                            'displayName', 'language', 'theme', 'uiStyle', 'fontStyle', 'themeMode', 'useBikramSambat',
                             'reducedMotion', 'discoveryRadiusKm', 'notificationsEnabled',
-                            'discreetNotifications', 'quietHoursEnabled', 'showOnlineStatus', 'visibility', 'updatedAt'
+                            'discreetNotifications', 'quietHoursEnabled', 'showOnlineStatus',
+                            'disappearingMediaDurationSec', 'autoAcceptInterests', 'fixedMatchEnabled',
+                            'callAutoApproveEnabled', 'callAutoApproveDelaySec',
+                            'visibility', 'updatedAt'
                           ])) ||
-                         // Action B: Setting activeOutgoingRequestId atomically when creating a new PENDING request
+                         // Action B: Setting activeOutgoingRequestId + lastInterestSentAt atomically (max 1 interest per 24 hours)
                          (existing().activeOutgoingRequestId == '' &&
                           incoming().activeOutgoingRequestId != '' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['activeOutgoingRequestId', 'updatedAt']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['activeOutgoingRequestId', 'lastInterestSentAt', 'updatedAt']) &&
+                          'lastInterestSentAt' in incoming() &&
+                          incoming().lastInterestSentAt is timestamp &&
+                          incoming().lastInterestSentAt <= request.time &&
+                          (!('lastInterestSentAt' in existing()) ||
+                           existing().lastInterestSentAt == null ||
+                           request.time >= existing().lastInterestSentAt + duration.value(24, 'h')) &&
                           existsAfter(/databases/$(database)/documents/interestRequests/$(incoming().activeOutgoingRequestId)) &&
                           getAfter(/databases/$(database)/documents/interestRequests/$(incoming().activeOutgoingRequestId)).data.fromUid == request.auth.uid &&
                           getAfter(/databases/$(database)/documents/interestRequests/$(incoming().activeOutgoingRequestId)).data.status == 'PENDING') ||
@@ -482,6 +605,22 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['targetUid', 'createdAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
         allow delete: if isSignedIn() && request.auth.uid == uid && isValidId(targetUid);
+      }
+
+      match /sentTargets/{targetUid} {
+        allow get, list: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && request.auth.uid == uid && isValidId(targetUid) &&
+                         targetUid != uid &&
+                         !exists(/databases/$(database)/documents/users/$(uid)/sentTargets/$(targetUid)) &&
+                         incoming().keys().hasAll(['targetUid', 'requestId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['targetUid', 'requestId', 'createdAt']) &&
+                         incoming().targetUid == targetUid &&
+                         isValidId(incoming().requestId) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         existsAfter(/databases/$(database)/documents/interestRequests/$(incoming().requestId)) &&
+                         getAfter(/databases/$(database)/documents/interestRequests/$(incoming().requestId)).data.fromUid == uid &&
+                         getAfter(/databases/$(database)/documents/interestRequests/$(incoming().requestId)).data.toUid == targetUid;
+        allow update, delete: if false;
       }
 
       match /savedNotes/{noteId} {
@@ -516,6 +655,73 @@ service cloud.firestore {
                            'dueDateLabel', 'completed', 'updatedAt'
                          ]);
         allow delete: if isSignedIn() && request.auth.uid == uid && isValidId(todoId);
+      }
+
+      match /matchLock/{lockId} {
+        allow get, list: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && lockId == 'active' &&
+                         isValidMatchLock(incoming()) &&
+                         !exists(/databases/$(database)/documents/users/$(uid)/matchLock/active) &&
+                         (
+                           (request.auth.uid == uid &&
+                            exists(/databases/$(database)/documents/connections/$(incoming().connectionId)) &&
+                            get(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.status == 'ACTIVE' &&
+                            (uid in get(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.memberUids) &&
+                            (incoming().partnerUid in get(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.memberUids)) ||
+                           (existsAfter(/databases/$(database)/documents/connections/$(incoming().connectionId)) &&
+                            getAfter(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.status == 'ACTIVE' &&
+                            (request.auth.uid in getAfter(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.memberUids) &&
+                            (uid in getAfter(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.memberUids) &&
+                            (incoming().partnerUid in getAfter(/databases/$(database)/documents/connections/$(incoming().connectionId)).data.memberUids))
+                         );
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(uid) && lockId == 'active' &&
+                         (
+                           request.auth.uid == uid ||
+                           (resource == null &&
+                            exists(/databases/$(database)/documents/connections/$(pairId(request.auth.uid, uid))) &&
+                            (request.auth.uid in get(/databases/$(database)/documents/connections/$(pairId(request.auth.uid, uid))).data.memberUids) &&
+                            (!existsAfter(/databases/$(database)/documents/connections/$(pairId(request.auth.uid, uid))) ||
+                             getAfter(/databases/$(database)/documents/connections/$(pairId(request.auth.uid, uid))).data.status != 'ACTIVE')) ||
+                           (resource != null &&
+                            exists(/databases/$(database)/documents/connections/$(resource.data.connectionId)) &&
+                            (request.auth.uid in get(/databases/$(database)/documents/connections/$(resource.data.connectionId)).data.memberUids) &&
+                            (!existsAfter(/databases/$(database)/documents/connections/$(resource.data.connectionId)) ||
+                             getAfter(/databases/$(database)/documents/connections/$(resource.data.connectionId)).data.status != 'ACTIVE'))
+                         );
+      }
+
+      match /scheduledMessages/{msgId} {
+        allow get, list: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && request.auth.uid == uid && isValidId(msgId) &&
+                         isValidScheduledMessage(incoming()) &&
+                         incoming().status == 'PENDING';
+        allow update: if isSignedIn() && request.auth.uid == uid && isValidId(msgId) &&
+                         isValidScheduledMessage(incoming()) &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().partnerUid == existing().partnerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'errorMessage', 'sentAt', 'updatedAt', 'retryCount',
+                           'text', 'scheduledForMs', 'delayLabel',
+                           'localMediaPath', 'mediaMimeType', 'mediaFileName',
+                           'mediaDurationMs', 'mediaSizeBytes', 'mediaWidth', 'mediaHeight',
+                           'thumbnailData', 'audioDurationSec', 'waveform'
+                         ]);
+        allow delete: if isSignedIn() && request.auth.uid == uid && isValidId(msgId);
+      }
+
+      match /customReminders/{reminderId} {
+        allow get, list: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && request.auth.uid == uid && isValidId(reminderId) &&
+                         isValidCustomReminder(incoming());
+        allow update: if isSignedIn() && request.auth.uid == uid && isValidId(reminderId) &&
+                         isValidCustomReminder(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'notes', 'category', 'remindAtMs', 'triggered'
+                         ]);
+        allow delete: if isSignedIn() && request.auth.uid == uid && isValidId(reminderId);
       }
     }
 
@@ -590,6 +796,15 @@ service cloud.firestore {
                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.gender !=
                          get(/databases/$(database)/documents/publicProfiles/$(incoming().toUid)).data.gender &&
                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeOutgoingRequestId == '' &&
+                       (!('lastInterestSentAt' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+                        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastInterestSentAt == null ||
+                        request.time >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastInterestSentAt + duration.value(24, 'h')) &&
+                       (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('fixedMatchEnabled', true) == false ||
+                        !exists(/databases/$(database)/documents/users/$(request.auth.uid)/matchLock/active)) &&
+                       (get(/databases/$(database)/documents/users/$(incoming().toUid)).data.get('fixedMatchEnabled', true) == false ||
+                        !exists(/databases/$(database)/documents/users/$(incoming().toUid)/matchLock/active)) &&
+                       !exists(/databases/$(database)/documents/users/$(request.auth.uid)/sentTargets/$(incoming().toUid)) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/sentTargets/$(incoming().toUid)) &&
                        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeOutgoingRequestId == requestId;
 
       allow update: if isSignedIn() &&
@@ -603,12 +818,20 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'decisionAt']) &&
                        'decisionAt' in incoming() &&
                        (
-                         // Recipient Approves (must atomically create connection + conversation)
+                         // Recipient Approves (must atomically create connection + conversation + Fixed Match locks when enabled)
                          (request.auth.uid == existing().toUid &&
                           incoming().status == 'APPROVED' &&
                           !isBlockedEitherWay(existing().fromUid, existing().toUid) &&
+                          (get(/databases/$(database)/documents/users/$(existing().fromUid)).data.get('fixedMatchEnabled', true) == false ||
+                           !exists(/databases/$(database)/documents/users/$(existing().fromUid)/matchLock/active)) &&
+                          (get(/databases/$(database)/documents/users/$(existing().toUid)).data.get('fixedMatchEnabled', true) == false ||
+                           !exists(/databases/$(database)/documents/users/$(existing().toUid)/matchLock/active)) &&
                           existsAfter(/databases/$(database)/documents/connections/$(pairId(existing().fromUid, existing().toUid))) &&
-                          existsAfter(/databases/$(database)/documents/conversations/$(pairId(existing().fromUid, existing().toUid)))) ||
+                          existsAfter(/databases/$(database)/documents/conversations/$(pairId(existing().fromUid, existing().toUid))) &&
+                          (get(/databases/$(database)/documents/users/$(existing().fromUid)).data.get('fixedMatchEnabled', true) == false ||
+                           existsAfter(/databases/$(database)/documents/users/$(existing().fromUid)/matchLock/active)) &&
+                          (get(/databases/$(database)/documents/users/$(existing().toUid)).data.get('fixedMatchEnabled', true) == false ||
+                           existsAfter(/databases/$(database)/documents/users/$(existing().toUid)/matchLock/active))) ||
                          // Recipient Declines
                          (request.auth.uid == existing().toUid &&
                           incoming().status == 'DECLINED') ||
@@ -620,7 +843,10 @@ service cloud.firestore {
 
     // 4. Mutual Connections
     match /connections/{connectionId} {
-      allow get: if isSignedIn() && isValidId(connectionId) && (request.auth.uid in resource.data.memberUids);
+      allow get: if isSignedIn() && isValidId(connectionId) &&
+                    (resource == null
+                      ? (connectionId.matches('^' + request.auth.uid + '_.*$') || connectionId.matches('^.*_' + request.auth.uid + '$'))
+                      : (request.auth.uid in resource.data.memberUids));
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
@@ -651,7 +877,10 @@ service cloud.firestore {
 
     // 5. Conversations, Messages & Together Memories (Mutual-Consent Only)
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && (request.auth.uid in resource.data.memberUids);
+      allow get: if isSignedIn() && isValidId(conversationId) &&
+                    (resource == null
+                      ? (conversationId.matches('^' + request.auth.uid + '_.*$') || conversationId.matches('^.*_' + request.auth.uid + '$'))
+                      : (request.auth.uid in resource.data.memberUids));
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
@@ -671,8 +900,12 @@ service cloud.firestore {
                        incoming().userBId == existing().userBId &&
                        incoming().connectionId == existing().connectionId &&
                        incoming().createdAt == existing().createdAt &&
-                       !isBlockedEitherWay(existing().memberUids[0], existing().memberUids[1]) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt', 'updatedAt', 'status']);
+                       (
+                         (incoming().status == 'BLOCKED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (!isBlockedEitherWay(existing().memberUids[0], existing().memberUids[1]) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt', 'updatedAt', 'status']))
+                       );
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && (request.auth.uid in resource.data.memberUids);
@@ -692,8 +925,60 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(conversationId) &&
                          isValidId(messageId) &&
-                         resource.data.senderUid == request.auth.uid &&
-                         (request.auth.uid in resource.data.memberUids);
+                         (request.auth.uid in resource.data.memberUids) &&
+                         (
+                           resource.data.senderUid == request.auth.uid ||
+                           (('expiresAt' in resource.data) &&
+                            resource.data.expiresAt is timestamp &&
+                            request.time >= resource.data.expiresAt)
+                         );
+
+        match /mediaChunks/{chunkId} {
+          allow get: if isSignedIn() &&
+                        isValidId(conversationId) &&
+                        isValidId(messageId) &&
+                        isValidId(chunkId) &&
+                        (request.auth.uid in resource.data.memberUids);
+
+          allow list: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids);
+
+          allow create: if isSignedIn() &&
+                           isValidId(conversationId) &&
+                           isValidId(messageId) &&
+                           isValidId(chunkId) &&
+                           incoming().keys().hasAll(['senderUid', 'memberUids', 'index', 'totalChunks', 'data', 'createdAt']) &&
+                           incoming().keys().hasOnly(['senderUid', 'memberUids', 'index', 'totalChunks', 'data', 'createdAt']) &&
+                           incoming().senderUid == request.auth.uid &&
+                           incoming().memberUids is list && incoming().memberUids.size() == 2 &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           incoming().index is int && incoming().index >= 0 && incoming().index < 64 &&
+                           incoming().totalChunks is int && incoming().totalChunks >= 1 && incoming().totalChunks <= 64 &&
+                           incoming().data is bytes && incoming().data.size() > 0 && incoming().data.size() <= 700000 &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           exists(/databases/$(database)/documents/connections/$(conversationId)) &&
+                           get(/databases/$(database)/documents/connections/$(conversationId)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/connections/$(conversationId)).data.memberUids == incoming().memberUids &&
+                           !isBlockedEitherWay(incoming().memberUids[0], incoming().memberUids[1]);
+
+          allow delete: if isSignedIn() &&
+                           isValidId(conversationId) &&
+                           isValidId(messageId) &&
+                           isValidId(chunkId) &&
+                           (request.auth.uid in resource.data.memberUids) &&
+                           (
+                             resource.data.senderUid == request.auth.uid ||
+                             !exists(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId)) ||
+                             (
+                               ('expiresAt' in get(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId)).data) &&
+                               get(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId)).data.expiresAt is timestamp &&
+                               request.time >= get(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(messageId)).data.expiresAt
+                             )
+                           );
+        }
       }
 
       match /memories/{memoryId} {
@@ -737,9 +1022,18 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        !isBlockedEitherWay(existing().callerUid, existing().calleeUid) &&
                        (
-                         //Callee accepts, declines, or marks busy
+                         // Dual Call Approval: caller only sets callerApproved; callee only sets calleeApproved; ACCEPTED requires both approved
+                         (existing().status == 'RINGING' &&
+                          (incoming().status == 'RINGING' ||
+                           (incoming().status == 'ACCEPTED' &&
+                            incoming().get('callerApproved', false) == true &&
+                            incoming().get('calleeApproved', false) == true)) &&
+                          (request.auth.uid == existing().callerUid ?
+                            incoming().get('calleeApproved', false) == existing().get('calleeApproved', false) :
+                            incoming().get('callerApproved', false) == existing().get('callerApproved', false))) ||
+                         // Callee declines or marks busy
                          (request.auth.uid == existing().calleeUid &&
-                          (incoming().status == 'ACCEPTED' || incoming().status == 'DECLINED' || incoming().status == 'BUSY')) ||
+                          (incoming().status == 'DECLINED' || incoming().status == 'BUSY')) ||
                          // Either participant ends or marks missed, or transmits audio ONLY when status == ACCEPTED
                          (incoming().status == 'ENDED' || incoming().status == 'MISSED') ||
                          (existing().status == 'ACCEPTED' && incoming().status == 'ACCEPTED')
@@ -787,7 +1081,10 @@ service cloud.firestore {
 
     // 9. Blocks
     match /blocks/{blockId} {
-      allow get: if isSignedIn() && isValidId(blockId) && resource.data.blockerUid == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(blockId) &&
+                    (resource == null
+                      ? blockId.matches('^' + request.auth.uid + '_.*$')
+                      : resource.data.blockerUid == request.auth.uid);
       allow list: if isSignedIn() && resource.data.blockerUid == request.auth.uid;
       allow create: if isSignedIn() &&
                        isValidId(blockId) &&
@@ -795,7 +1092,17 @@ service cloud.firestore {
                        blockId == (request.auth.uid + '_' + incoming().blockedUid) &&
                        incoming().blockerUid == request.auth.uid &&
                        incoming().blockedUid != request.auth.uid;
-      allow delete: if isSignedIn() && isValidId(blockId) && resource.data.blockerUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidId(blockId) &&
+                       isValidBlock(incoming()) &&
+                       blockId == (request.auth.uid + '_' + incoming().blockedUid) &&
+                       existing().blockerUid == request.auth.uid &&
+                       incoming().blockerUid == request.auth.uid &&
+                       incoming().blockedUid == existing().blockedUid;
+      allow delete: if isSignedIn() && isValidId(blockId) &&
+                       (resource == null
+                         ? blockId.matches('^' + request.auth.uid + '_.*$')
+                         : resource.data.blockerUid == request.auth.uid);
     }
 
     // 10. Safety Reports

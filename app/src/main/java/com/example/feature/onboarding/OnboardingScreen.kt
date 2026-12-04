@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,8 +75,10 @@ import com.example.core.designsystem.MeroCard
 import com.example.core.designsystem.MeroChip
 import com.example.core.designsystem.MeroIconButton
 import com.example.core.designsystem.MeroInput
+import com.example.core.designsystem.MeroMediaPreviewImage
 import com.example.core.designsystem.MeroPhotoBox
 import com.example.core.designsystem.MeroRadius
+import com.example.core.designsystem.MeroScreenBackground
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroTopBar
@@ -270,13 +273,13 @@ fun OnboardingScreen(
         s.stepPreferences
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding()
-    ) {
+    MeroScreenBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
+        ) {
         MeroTopBar(
             title = if (isEditMode) s.editProfile else s.onboardingTitle,
             leadingAction = if (step > 0 || onCancelEdit != null) {
@@ -468,7 +471,8 @@ fun OnboardingScreen(
                         if (photoUploadError != null) {
                             Surface(
                                 shape = RoundedCornerShape(MeroRadius.small),
-                                color = colors.danger.copy(alpha = 0.12f),
+                                color = colors.surface2,
+                                border = BorderStroke(1.dp, colors.danger),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -509,12 +513,11 @@ fun OnboardingScreen(
                                         text = if (isNe) "फोटो पूर्वावलोकन (सुरक्षित गर्नुअघि जाँच गर्नुहोस्)" else "Image Preview (Review before saving)",
                                         style = MeroType.Caption.copy(color = colors.primary, fontWeight = FontWeight.Bold)
                                     )
-                                    MeroPhotoBox(
-                                        photoData = preview,
+                                    MeroMediaPreviewImage(
+                                        mediaData = preview,
                                         contentDescription = "Preview photo",
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(200.dp)
                                             .clip(RoundedCornerShape(MeroRadius.card))
                                     )
                                     Row(
@@ -566,7 +569,8 @@ fun OnboardingScreen(
                                                 .align(Alignment.TopEnd)
                                                 .padding(MeroSpacing.xs)
                                                 .clip(RoundedCornerShape(MeroRadius.pill))
-                                                .background(colors.bg.copy(alpha = 0.85f))
+                                                .background(colors.surface)
+                                                .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.pill))
                                         ) {
                                             MeroIconButton(
                                                 icon = Icons.Filled.Delete,
@@ -999,6 +1003,7 @@ fun OnboardingScreen(
                 },
                 testTag = "onboarding_next_button"
             )
+        }
         }
     }
 }

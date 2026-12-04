@@ -69,6 +69,7 @@ import com.example.core.designsystem.MeroEmptyState
 import com.example.core.designsystem.MeroErrorState
 import com.example.core.designsystem.MeroIconButton
 import com.example.core.designsystem.MeroLoadingState
+import com.example.core.designsystem.MeroMediaPreviewImage
 import com.example.core.designsystem.MeroPhotoBox
 import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
@@ -172,7 +173,6 @@ fun MomentsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
     ) {
         MeroTopBar(
             title = s.momentsTitle,
@@ -646,7 +646,8 @@ private fun CulturePostCard(
                 if (scheduledFutureLabel != null) {
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.pill),
-                        color = colors.primary.copy(alpha = 0.14f)
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.primary)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -691,7 +692,7 @@ private fun CulturePostCard(
                     val isSelected = myVote == idx
                     Surface(
                         shape = RoundedCornerShape(MeroRadius.small),
-                        color = if (isSelected) colors.primary.copy(alpha = 0.14f) else colors.surface2,
+                        color = if (isSelected) colors.surface else colors.surface2,
                         border = BorderStroke(1.dp, if (isSelected) colors.primary else colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -748,12 +749,12 @@ private fun CulturePostCard(
         }
 
         if (post.imageData.isNotBlank()) {
-            MeroPhotoBox(
-                photoData = post.imageData,
+            MeroMediaPreviewImage(
+                messageId = post.id,
+                mediaData = post.imageData,
                 contentDescription = post.thoughtText.ifBlank { post.authorName },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.1f)
                     .clip(RoundedCornerShape(MeroRadius.card))
             )
         }
@@ -880,12 +881,12 @@ private fun SavedNoteCard(
         }
 
         if (note.imageData.isNotBlank()) {
-            MeroPhotoBox(
-                photoData = note.imageData,
+            MeroMediaPreviewImage(
+                messageId = note.id,
+                mediaData = note.imageData,
                 contentDescription = note.title,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
                     .clip(RoundedCornerShape(MeroRadius.card))
             )
         }

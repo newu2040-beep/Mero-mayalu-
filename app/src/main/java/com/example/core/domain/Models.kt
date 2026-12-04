@@ -16,6 +16,7 @@ data class PrivateUser(
     val gender: String = "Male",
     val language: String = "ne",
     val theme: String = "himalayan_dusk",
+    val uiStyle: String = "creamy_aesthetic",
     val fontStyle: String = "mukta",
     val themeMode: String = "system",
     val useBikramSambat: Boolean = true,
@@ -25,8 +26,14 @@ data class PrivateUser(
     val discreetNotifications: Boolean = true,
     val quietHoursEnabled: Boolean = false,
     val showOnlineStatus: Boolean = true,
+    val disappearingMediaDurationSec: Long = 0L,
+    val autoAcceptInterests: Boolean = false,
+    val fixedMatchEnabled: Boolean = true,
+    val callAutoApproveEnabled: Boolean = false,
+    val callAutoApproveDelaySec: Int = 5,
     val visibility: String = "visible",
     val activeOutgoingRequestId: String = "",
+    val lastInterestSentAt: Timestamp? = null,
     val moderationStatus: String = "active",
     @ServerTimestamp val acceptedTermsAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -193,8 +200,23 @@ data class ChatMessage(
     val type: String = "TEXT",
     val text: String = "",
     val mediaData: String = "",
+    val mediaUrl: String = "",
+    val mediaStoragePath: String = "",
+    val thumbnailData: String = "",
+    val thumbnailUrl: String = "",
+    val thumbnailStoragePath: String = "",
+    val mediaWidth: Int = 0,
+    val mediaHeight: Int = 0,
+    val mediaDurationMs: Long = 0L,
+    val mediaMimeType: String = "",
+    val mediaSizeBytes: Long = 0L,
+    val mediaFileName: String = "",
+    val mediaChunkCount: Int = 0,
     val audioDurationSec: Int = 0,
     val waveform: List<Int> = emptyList(),
+    val disappearingDurationSec: Long = 0L,
+    val expiresAt: Timestamp? = null,
+    val expired: Boolean = false,
     val moderationStatus: String = "active",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -230,12 +252,67 @@ data class CallSession(
     val calleePhoto: String = "",
     val memberUids: List<String> = emptyList(),
     val status: String = "RINGING", // RINGING, ACCEPTED, DECLINED, ENDED, MISSED, BUSY
+    val callerApproved: Boolean = false,
+    val calleeApproved: Boolean = false,
+    val autoApproveEnabled: Boolean = false,
+    val autoApproveDelaySec: Int = 5,
+    val autoApproveAtMs: Long = 0L,
     val callerAudioChunk: String = "",
     val calleeAudioChunk: String = "",
     val callerSeq: Int = 0,
     val calleeSeq: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class ActiveMatchLock(
+    @DocumentId val id: String = "",
+    val partnerUid: String = "",
+    val partnerName: String = "",
+    val conversationId: String = "",
+    val connectionId: String = "",
+    val sourceRequestId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class ScheduledMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val partnerUid: String = "",
+    val partnerName: String = "",
+    val type: String = "TEXT", // TEXT, IMAGE, VIDEO, VOICE
+    val text: String = "",
+    val localMediaPath: String = "",
+    val mediaMimeType: String = "",
+    val mediaFileName: String = "",
+    val mediaDurationMs: Long = 0L,
+    val mediaSizeBytes: Long = 0L,
+    val mediaWidth: Int = 0,
+    val mediaHeight: Int = 0,
+    val thumbnailData: String = "",
+    val audioDurationSec: Int = 0,
+    val waveform: List<Int> = emptyList(),
+    val retryCount: Int = 0,
+    val scheduledForMs: Long = 0L,
+    val delayLabel: String = "",
+    val status: String = "PENDING", // PENDING, SENDING, SENT, CANCELLED, FAILED
+    val errorMessage: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val sentAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class CustomEventReminder(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val notes: String = "",
+    val category: String = "Meetup",
+    val remindAtMs: Long = 0L,
+    val triggered: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @IgnoreExtraProperties

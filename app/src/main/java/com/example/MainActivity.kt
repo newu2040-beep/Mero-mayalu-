@@ -2,23 +2,14 @@ package com.example
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.Bundle
-import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +59,7 @@ import com.example.core.data.LocalAppPreferences
 import com.example.core.data.MeroMayaluRepository
 import com.example.core.data.PreferencesRepository
 import com.example.core.designsystem.LocalMeroColors
+import com.example.core.designsystem.LocalMeroMotionConfig
 import com.example.core.designsystem.MeroBottomNav
 import com.example.core.designsystem.MeroButton
 import com.example.core.designsystem.MeroCard
@@ -75,10 +67,14 @@ import com.example.core.designsystem.MeroErrorState
 import com.example.core.designsystem.MeroLoadingState
 import com.example.core.designsystem.MeroLotusEmblem
 import com.example.core.designsystem.MeroMayaluTheme
+import com.example.core.designsystem.MeroMotionConfig
+import com.example.core.designsystem.MeroScreenBackground
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroTab
 import com.example.core.designsystem.MeroToast
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroSubRouteTransition
+import com.example.core.designsystem.meroTabTransition
 import com.example.core.domain.PublicProfile
 import com.example.core.domain.UiState
 import com.example.core.firebase.GoogleAuthHelper
@@ -86,6 +82,8 @@ import com.example.core.firebase.MapsGroundingService
 import com.example.core.firebase.configureAppCheck
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
+import com.example.core.media.DisappearingMediaPresets
+import com.example.core.media.DisappearingMediaWorker
 import com.example.core.notifications.MeroNotificationHelper
 import com.example.core.notifications.SoulmateReminderScheduler
 import com.example.core.security.BiometricLockHelper
@@ -107,9 +105,14 @@ import com.example.feature.profile.ProfileDetailSheet
 import com.example.feature.profile.ProfileScreen
 import com.example.feature.profile.ReportUserDialog
 import com.example.feature.profile.SearchByIdDialog
+import com.example.core.domain.InterestQuotaHelper
+import com.example.core.update.GitHubUpdateManager
+import com.example.feature.profile.GitHubUpdateDialog
 import com.example.feature.profile.SettingsScreen
 import android.content.Intent
 import com.example.core.domain.Conversation
+import com.example.core.util.DisplayRefreshInfo
+import com.example.core.util.DisplayRefreshRateHelper
 import com.example.core.util.LocationServiceHelper
 import com.example.feature.call.MutualConsentCallOverlay
 import com.example.feature.culture.CompatibilityBreakdownSheet
@@ -117,6 +120,7 @@ import com.example.feature.culture.HangoutPlannerModal
 import com.example.feature.culture.LocationPrivacySheet
 import com.example.feature.culture.TogetherMemoriesSheet
 import com.example.feature.culture.VibeAndActivitySheet
+import com.example.feature.reminders.CustomRemindersModal
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -132,7 +136,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // CRITICAL: Configure App Check BEFORE enableEdgeToEdge, setContent, or ViewModels
         configureAppCheck(this, intent)
-        enableHighestDisplayRefreshRate()
+        DisappearingMediaWorker.schedulePeriodic(applicationContext)
         enableEdgeToEdge()
         setContent {
             MeroMayaluRoot()
@@ -143,30 +147,6 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         configureAppCheck(this, intent)
-    }
-
-    private fun enableHighestDisplayRefreshRate() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        runCatching {
-            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-            val displayObj: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display ?: dm?.getDisplay(Display.DEFAULT_DISPLAY)
-            } else {
-                dm?.getDisplay(Display.DEFAULT_DISPLAY)
-            }
-            val currentMode = displayObj?.mode ?: return
-            val bestMode = displayObj.supportedModes
-                .filter {
-                    it.physicalWidth == currentMode.physicalWidth &&
-                        it.physicalHeight == currentMode.physicalHeight
-                }
-                .maxByOrNull { it.refreshRate }
-            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
-                window.attributes = window.attributes.apply {
-                    preferredDisplayModeId = bestMode.modeId
-                }
-            }
-        }
     }
 }
 
@@ -268,6 +248,26 @@ private fun MeroMayaluRoot() {
         }
     }
 
+    val activity = remember(context) { context.findActivity() }
+    var refreshInfo by remember {
+        mutableStateOf(DisplayRefreshRateHelper.inspect(context, activity))
+    }
+    LaunchedEffect(activity, localPrefs.autoHighRefreshRate) {
+        refreshInfo = DisplayRefreshRateHelper.applyWindowRefreshRate(
+            activity = activity,
+            autoHighRefreshRate = localPrefs.autoHighRefreshRate
+        )
+    }
+    DisposableEffect(context, activity, localPrefs.autoHighRefreshRate) {
+        val unregister = DisplayRefreshRateHelper.registerListeners(context) {
+            refreshInfo = DisplayRefreshRateHelper.applyWindowRefreshRate(
+                activity = activity,
+                autoHighRefreshRate = localPrefs.autoHighRefreshRate
+            )
+        }
+        onDispose { unregister() }
+    }
+
     // Attempt silent CredentialManager auto sign-in once when unauthenticated
     LaunchedEffect(Unit) {
         if (auth.currentUser == null) {
@@ -278,7 +278,12 @@ private fun MeroMayaluRoot() {
     MeroMayaluTheme(
         themeCatalog = localPrefs.themeCatalog,
         themeMode = localPrefs.themeMode,
-        fontCatalog = localPrefs.fontCatalog
+        fontCatalog = localPrefs.fontCatalog,
+        uiStyle = localPrefs.uiStyle,
+        motionConfig = MeroMotionConfig(
+            refreshRateHz = refreshInfo.activeHz,
+            reducedMotion = localPrefs.reducedMotion
+        )
     ) {
         if (localPrefs.appLockEnabled && !isAppUnlocked) {
             AppLockGateScreen(
@@ -332,7 +337,8 @@ private fun MeroMayaluRoot() {
                                 repository = MeroMayaluRepository(db, auth),
                                 prefsRepository = PreferencesRepository(app),
                                 mapsService = MapsGroundingService(),
-                                currentUserId = user.uid
+                                currentUserId = user.uid,
+                                appContext = app.applicationContext
                             )
                         }
                     }
@@ -340,6 +346,7 @@ private fun MeroMayaluRoot() {
                 AuthenticatedShell(
                     viewModel = mainViewModel,
                     isOnline = isOnline,
+                    refreshRateInfo = refreshInfo,
                     onSignOut = {
                         scope.launch { GoogleAuthHelper.signOut(context, auth) }
                     }
@@ -363,14 +370,14 @@ private fun AppLockGateScreen(
 ) {
     val colors = LocalMeroColors.current
     val s = AppStrings.forLanguage(language)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(MeroSpacing.lg)
-    ) {
+    MeroScreenBackground {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(MeroSpacing.lg)
+        ) {
         MeroCard(modifier = Modifier.widthIn(max = 420.dp)) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -413,6 +420,7 @@ private fun AppLockGateScreen(
             }
         }
     }
+    }
 }
 
 private enum class SubScreenRoute {
@@ -423,6 +431,7 @@ private enum class SubScreenRoute {
 private fun AuthenticatedShell(
     viewModel: MainViewModel,
     isOnline: Boolean,
+    refreshRateInfo: DisplayRefreshInfo,
     onSignOut: () -> Unit
 ) {
     val colors = LocalMeroColors.current
@@ -452,6 +461,14 @@ private fun AuthenticatedShell(
     val selectedActivityFilter by viewModel.selectedActivityFilter.collectAsStateWithLifecycle()
     val hangoutPlannerState by viewModel.hangoutPlannerState.collectAsStateWithLifecycle()
     val isHangoutAiEnhancing by viewModel.isHangoutAiEnhancing.collectAsStateWithLifecycle()
+    val alreadyInterestedUids by viewModel.alreadyInterestedTargetUids.collectAsStateWithLifecycle()
+    val availableGithubUpdate by viewModel.availableGithubUpdate.collectAsStateWithLifecycle()
+    val latestGithubRelease by viewModel.latestGithubRelease.collectAsStateWithLifecycle()
+    val isCheckingGithubUpdate by viewModel.isCheckingGithubUpdate.collectAsStateWithLifecycle()
+    val activeMatchLock by viewModel.activeMatchLock.collectAsStateWithLifecycle()
+    val hasFixedMatch by viewModel.hasFixedMatch.collectAsStateWithLifecycle()
+    val scheduledMessages by viewModel.scheduledMessages.collectAsStateWithLifecycle()
+    val customReminders by viewModel.customReminders.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val shellLifecycleOwner = LocalLifecycleOwner.current
 
@@ -488,9 +505,9 @@ private fun AuthenticatedShell(
         viewModel.pushEvents.collect { event ->
             val priv = session.privateUser
             val prefsNow = localPrefs
-            if (priv?.notificationsEnabled != false) {
-                when (event) {
-                    is MeroPushEvent.NewIncomingRequest -> {
+            when (event) {
+                is MeroPushEvent.NewIncomingRequest -> {
+                    if (priv?.notificationsEnabled != false) {
                         MeroNotificationHelper.showInterestNotification(
                             context = context,
                             senderName = event.senderName,
@@ -501,7 +518,9 @@ private fun AuthenticatedShell(
                             customRingtoneUri = prefsNow.notificationCustomRingtoneUri
                         )
                     }
-                    is MeroPushEvent.NewMessage -> {
+                }
+                is MeroPushEvent.NewMessage -> {
+                    if (priv?.notificationsEnabled != false) {
                         MeroNotificationHelper.showMessageNotification(
                             context = context,
                             senderName = event.senderName,
@@ -513,6 +532,60 @@ private fun AuthenticatedShell(
                             customRingtoneUri = prefsNow.messageCustomRingtoneUri
                         )
                     }
+                }
+                is MeroPushEvent.DisappearingMediaExpired -> {
+                    if (priv?.notificationsEnabled != false) {
+                        MeroNotificationHelper.showDisappearingMediaExpiredNotification(
+                            context = context,
+                            expiredCount = event.count,
+                            isNepali = prefsNow.language == AppLanguage.NEPALI
+                        )
+                    }
+                }
+                is MeroPushEvent.ScheduledMessageSent -> {
+                    val isNepaliNow = prefsNow.language == AppLanguage.NEPALI
+                    if (priv?.notificationsEnabled != false) {
+                        MeroNotificationHelper.showScheduledMessageSentNotification(
+                            context = context,
+                            partnerName = event.partnerName,
+                            preview = event.preview,
+                            isNepali = isNepaliNow,
+                            quietHoursEnabled = priv?.quietHoursEnabled ?: false,
+                            ringtoneId = prefsNow.messageRingtoneId,
+                            customRingtoneUri = prefsNow.messageCustomRingtoneUri
+                        )
+                    }
+                    viewModel.showToast(
+                        if (isNepaliNow) {
+                            "🕒 ${event.partnerName} लाई तालिकाबद्ध सन्देश पठाइयो!"
+                        } else {
+                            "🕒 Scheduled message sent to ${event.partnerName}!"
+                        }
+                    )
+                }
+                is MeroPushEvent.CustomEventReminderDue -> {
+                    val isNepaliNow = prefsNow.language == AppLanguage.NEPALI
+                    val rem = event.reminder
+                    if (priv?.notificationsEnabled != false) {
+                        MeroNotificationHelper.showCustomEventReminderNotification(
+                            context = context,
+                            reminderId = rem.id,
+                            titleText = rem.title,
+                            notes = rem.notes,
+                            category = rem.category,
+                            isNepali = isNepaliNow,
+                            quietHoursEnabled = priv?.quietHoursEnabled ?: false,
+                            ringtoneId = prefsNow.notificationRingtoneId,
+                            customRingtoneUri = prefsNow.notificationCustomRingtoneUri
+                        )
+                    }
+                    viewModel.showToast(
+                        if (isNepaliNow) {
+                            "⏰ रिमाइन्डर: ${rem.title}"
+                        } else {
+                            "⏰ Reminder: ${rem.title}"
+                        }
+                    )
                 }
             }
         }
@@ -530,35 +603,38 @@ private fun AuthenticatedShell(
     var showLocationPrivacySheet by rememberSaveable { mutableStateOf(false) }
     var showVibeCheckSheet by rememberSaveable { mutableStateOf(false) }
     var showSearchByIdDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomRemindersModal by rememberSaveable { mutableStateOf(false) }
     var disclaimerDismissedThisSession by rememberSaveable { mutableStateOf(false) }
+    var forceShowDisclaimer by rememberSaveable { mutableStateOf(false) }
     var compatibilityTargetProfile by remember { mutableStateOf<PublicProfile?>(null) }
     var memoriesTargetConversation by remember { mutableStateOf<Conversation?>(null) }
 
     if (session.isLoadingProfile) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bg)
-        ) {
-            MeroLoadingState()
+        MeroScreenBackground {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                MeroLoadingState()
+            }
         }
         return
     }
 
     if (session.error != null) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bg)
-                .padding(MeroSpacing.lg)
-        ) {
-            MeroErrorState(
-                message = session.error.orEmpty(),
-                retryLabel = s.signOutLabel,
-                onRetry = onSignOut
-            )
+        MeroScreenBackground {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(MeroSpacing.lg)
+            ) {
+                MeroErrorState(
+                    message = session.error.orEmpty(),
+                    retryLabel = s.signOutLabel,
+                    onRetry = onSignOut
+                )
+            }
         }
         return
     }
@@ -584,22 +660,40 @@ private fun AuthenticatedShell(
     val conversationsList = (conversationsState as? UiState.Success)?.data.orEmpty()
     val hasPendingOutgoing = outgoingList.any { it.status == "PENDING" }
     val pendingIncomingCount = incomingList.count { it.status == "PENDING" }
+    val cooldownRemainingMs = remember(session.privateUser?.lastInterestSentAt, outgoingList, hasPendingOutgoing) {
+        viewModel.dailyCooldownRemainingMs()
+    }
+    val dailyCooldownLabel = remember(cooldownRemainingMs, isNe) {
+        if (cooldownRemainingMs > 0L) {
+            InterestQuotaHelper.formatCooldownDuration(cooldownRemainingMs, isNe)
+        } else null
+    }
+    val fixedMatchPartnerName = remember(activeMatchLock, conversationsList) {
+        activeMatchLock?.partnerName?.takeIf { it.isNotBlank() }
+            ?: conversationsList.firstOrNull { it.status != "ENDED" }?.let { c ->
+                if (c.userAId == viewModel.currentUserId) c.userBName else c.userAName
+            }.orEmpty()
+    }
+    val openActiveMatchChat: () -> Unit = {
+        val targetConvId = activeMatchLock?.conversationId?.takeIf { it.isNotBlank() }
+            ?: conversationsList.firstOrNull { it.status != "ENDED" }?.id
+        if (!targetConvId.isNullOrBlank()) {
+            activeConversationId = targetConvId
+            subRoute = SubScreenRoute.CHAT
+        } else {
+            currentTab = MeroTab.LIKES
+        }
+    }
 
-    val animDuration = if (localPrefs.reducedMotion) 0 else 210
+    val motionConfig = LocalMeroMotionConfig.current
 
     AnimatedContent(
         targetState = subRoute,
         transitionSpec = {
-            val enteringSub = targetState != SubScreenRoute.NONE
-            if (animDuration == 0) {
-                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-            } else if (enteringSub) {
-                (fadeIn(tween(animDuration)) + slideInHorizontally(tween(animDuration)) { w -> w / 5 })
-                    .togetherWith(fadeOut(tween(animDuration - 30)) + slideOutHorizontally(tween(animDuration)) { w -> -w / 8 })
-            } else {
-                (fadeIn(tween(animDuration)) + slideInHorizontally(tween(animDuration)) { w -> -w / 6 })
-                    .togetherWith(fadeOut(tween(animDuration - 30)) + slideOutHorizontally(tween(animDuration)) { w -> w / 5 })
-            }
+            meroSubRouteTransition<SubScreenRoute>(
+                motion = motionConfig,
+                isForward = targetState != SubScreenRoute.NONE
+            ).invoke(this)
         },
         label = "subroute_transition"
     ) { activeSubRoute ->
@@ -650,18 +744,55 @@ private fun AuthenticatedShell(
                         viewModel.setDailyRemindersEnabled(enabled)
                         SoulmateReminderScheduler.syncReminders(context.applicationContext, enabled)
                     },
-                    onSelectRingtone = viewModel::setRingtone
+                    onSelectRingtone = viewModel::setRingtone,
+                    onSelectDisappearingMediaDuration = { sec ->
+                        val label = DisappearingMediaPresets.formatDurationLabel(sec, isNe)
+                        val toast = if (isNe) {
+                            "स्वतः हट्ने मिडिया समय सेट गरियो: $label"
+                        } else {
+                            "Disappearing media set: $label"
+                        }
+                        viewModel.setDisappearingMediaDurationSec(sec, toast)
+                    },
+                    isCheckingUpdate = isCheckingGithubUpdate,
+                    latestReleaseInfo = latestGithubRelease,
+                    onToggleAutoUpdateCheck = viewModel::setAutoUpdateCheckEnabled,
+                    onCheckGithubUpdates = {
+                        GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+                    },
+                    onDownloadLatestFromGithub = {
+                        GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+                    },
+                    onOpenDisclaimerWhatsNew = {
+                        forceShowDisclaimer = true
+                    },
+                    onOpenCustomReminders = {
+                        showCustomRemindersModal = true
+                    },
+                    onToggleAutoAcceptInterests = viewModel::setAutoAcceptInterests,
+                    onUpdateCallAutoApprove = viewModel::setCallAutoApprove,
+                    hasFixedMatch = hasFixedMatch,
+                    fixedMatchPartnerName = fixedMatchPartnerName,
+                    onToggleFixedMatch = viewModel::setFixedMatchEnabled,
+                    onOpenActiveMatchChat = openActiveMatchChat,
+                    onSelectUiStyle = viewModel::updateUiStyle,
+                    onImportHomepageWallpaper = { uri -> viewModel.importHomepageWallpaper(context, uri) },
+                    onRemoveHomepageWallpaper = viewModel::removeHomepageWallpaper,
+                    refreshRateInfo = refreshRateInfo,
+                    onToggleAutoHighRefreshRate = viewModel::setAutoHighRefreshRate
                 )
             }
             SubScreenRoute.CHAT -> {
                 val convFlow = remember(activeConversationId) { viewModel.observeConversation(activeConversationId) }
                 val msgsFlow = remember(activeConversationId) { viewModel.observeMessages(activeConversationId) }
+                val rawMsgsFlow = remember(activeConversationId) { viewModel.observeRawMessages(activeConversationId) }
                 Box(modifier = Modifier.fillMaxSize()) {
                     ChatScreen(
                         currentUid = viewModel.currentUserId,
                         language = lang,
                         conversationFlow = convFlow,
                         messagesFlow = msgsFlow,
+                        rawMessagesFlow = rawMsgsFlow,
                         onBack = { subRoute = SubScreenRoute.NONE },
                         onViewPartnerProfile = { partnerUid ->
                             scope.launch {
@@ -671,21 +802,27 @@ private fun AuthenticatedShell(
                         onSendText = { conv, text ->
                             viewModel.sendChatMessage(conv, "TEXT", text = text)
                         },
-                        onSendImage = { conv, mediaData ->
-                            viewModel.sendChatMessage(conv, "IMAGE", mediaData = mediaData)
+                        onSendPreparedMedia = { conv, type, prepared, onProgress, onDone, onError ->
+                            viewModel.sendPreparedMediaMessage(
+                                context = context,
+                                conversation = conv,
+                                type = type,
+                                prepared = prepared,
+                                captionText = "",
+                                onProgress = onProgress,
+                                onDone = onDone,
+                                onError = onError
+                            )
                         },
                         onSendVoice = { conv, note ->
-                            viewModel.sendChatMessage(
-                                conv,
-                                "VOICE",
-                                mediaData = note.base64Audio,
-                                audioDurationSec = note.durationSec,
-                                waveform = note.waveform
-                            )
+                            viewModel.sendRecordedVoiceMessage(context, conv, note)
                         },
                         onDeleteMessage = { conv, msg ->
                             val toast = if (isNe) "सन्देश स्थायी रूपमा मेटियो।" else "Message permanently deleted."
-                            viewModel.deleteChatMessage(conv.id, msg, toast)
+                            viewModel.deleteChatMessage(context, conv.id, msg, toast)
+                        },
+                        onPurgeExpiredMessages = { convId, expiredList ->
+                            viewModel.purgeExpiredMessages(context, convId, expiredList)
                         },
                         onToggleMute = { conv ->
                             viewModel.toggleMuteConversation(conv.id, conv.status == "MUTED")
@@ -724,13 +861,62 @@ private fun AuthenticatedShell(
                         },
                         myGender = session.privateUser?.gender.orEmpty(),
                         hapticEnabled = localPrefs.hapticFeedbackEnabled,
-                        onSendVideo = { conv, mediaData, durSec ->
-                            viewModel.sendChatMessage(
-                                conv,
-                                "VIDEO",
-                                mediaData = mediaData,
-                                audioDurationSec = durSec
+                        activeDisappearingDurationSec = localPrefs.disappearingMediaDurationSec,
+                        onOpenDisappearingSettings = { subRoute = SubScreenRoute.SETTINGS },
+                        hasFixedMatch = hasFixedMatch,
+                        scheduledMessages = scheduledMessages,
+                        onScheduleMessage = { conv, text, targetMs, delayLabel, onDone ->
+                            val toast = if (isNe) {
+                                "सन्देश तालिका गरियो ($delayLabel)"
+                            } else {
+                                "Message scheduled ($delayLabel)"
+                            }
+                            viewModel.scheduleChatMessage(context, conv, text, targetMs, delayLabel, toast, onDone)
+                        },
+                        onScheduleMediaMessage = { conv, type, caption, prepMedia, recVoice, targetMs, delayLabel, onDone ->
+                            val toast = if (isNe) {
+                                "सन्देश तालिका गरियो ($delayLabel)"
+                            } else {
+                                "Message scheduled ($delayLabel)"
+                            }
+                            viewModel.scheduleMediaMessage(
+                                context = context,
+                                conversation = conv,
+                                type = type,
+                                captionText = caption,
+                                preparedMedia = prepMedia,
+                                recordedVoice = recVoice,
+                                scheduledForMs = targetMs,
+                                delayLabel = delayLabel,
+                                successToast = toast,
+                                onDone = onDone
                             )
+                        },
+                        onUpdateScheduledMessage = { existing, newText, targetMs, delayLabel, onDone ->
+                            viewModel.updateScheduledMessage(
+                                context = context,
+                                msg = existing,
+                                newText = newText,
+                                newScheduledForMs = targetMs,
+                                newDelayLabel = delayLabel,
+                                successToast = s.scheduleUpdatedToast,
+                                onDone = onDone
+                            )
+                        },
+                        onCancelScheduledMessage = { msgId ->
+                            val toast = if (isNe) "तालिकाबद्ध सन्देश रद्द गरियो।" else "Scheduled message cancelled."
+                            viewModel.cancelScheduledMessage(msgId, toast)
+                        },
+                        onUnmatchPartner = { conv, pName ->
+                            val partnerUid = if (conv.userAId == viewModel.currentUserId) conv.userBId else conv.userAId
+                            val msg = if (isNe) {
+                                "$pName सँगको फिक्स म्याच समाप्त गरियो।"
+                            } else {
+                                "Unmatched with $pName. Both profiles are now unlocked."
+                            }
+                            viewModel.unmatchPartner(conv.id, partnerUid, msg) {
+                                subRoute = SubScreenRoute.NONE
+                            }
                         }
                     )
 
@@ -742,7 +928,7 @@ private fun AuthenticatedShell(
                             callRingtoneId = localPrefs.callRingtoneId,
                             callCustomRingtoneUri = localPrefs.callCustomRingtoneUri,
                             hapticEnabled = localPrefs.hapticFeedbackEnabled,
-                            onAcceptCall = viewModel::acceptIncomingCall,
+                            onApproveSide = viewModel::approveCallSide,
                             onDeclineOrEndCall = viewModel::declineOrEndCall,
                             onTransmitAudioChunk = viewModel::transmitCallAudioChunk,
                             onShowError = viewModel::showToast
@@ -759,10 +945,8 @@ private fun AuthenticatedShell(
                     MeroTab.PROFILE to s.navProfile
                 )
                 val bottomContentPadding = 96.dp
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.bg)
+                MeroScreenBackground(
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     Column(
                         modifier = Modifier
@@ -788,15 +972,7 @@ private fun AuthenticatedShell(
                         Box(modifier = Modifier.weight(1f)) {
                             AnimatedContent(
                                 targetState = currentTab,
-                                transitionSpec = {
-                                    if (animDuration == 0) {
-                                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
-                                    } else {
-                                        val forward = targetState.ordinal > initialState.ordinal
-                                        (fadeIn(tween(190)) + slideInHorizontally(tween(190)) { w -> if (forward) w / 10 else -w / 10 })
-                                            .togetherWith(fadeOut(tween(150)))
-                                    }
-                                },
+                                transitionSpec = meroTabTransition(motion = motionConfig),
                                 label = "bottom_tab_transition"
                             ) { tab ->
                                 when (tab) {
@@ -833,7 +1009,13 @@ private fun AuthenticatedShell(
                                             onOpenLocationPrivacy = { showLocationPrivacySheet = true },
                                             onOpenVibeCheck = { showVibeCheckSheet = true },
                                             onOpenCompatibility = { compatibilityTargetProfile = it },
-                                            onOpenSearchById = { showSearchByIdDialog = true }
+                                            onOpenSearchById = { showSearchByIdDialog = true },
+                                            alreadyInterestedUids = alreadyInterestedUids,
+                                            dailyCooldownLabel = dailyCooldownLabel,
+                                            hasFixedMatch = hasFixedMatch,
+                                            fixedMatchPartnerName = fixedMatchPartnerName,
+                                            onOpenActiveMatchChat = openActiveMatchChat,
+                                            homepageWallpaperPath = localPrefs.homepageWallpaperPath
                                         )
                                     }
                                     MeroTab.EXPLORE -> {
@@ -943,7 +1125,10 @@ private fun AuthenticatedShell(
                                             onShowToast = viewModel::showToast,
                                             observePublicProfile = viewModel::observePublicProfileFlow,
                                             onOpenSearchById = { showSearchByIdDialog = true },
-                                            bottomPadding = bottomContentPadding
+                                            bottomPadding = bottomContentPadding,
+                                            hasFixedMatch = hasFixedMatch,
+                                            fixedMatchPartnerName = fixedMatchPartnerName,
+                                            onOpenActiveMatchChat = openActiveMatchChat
                                         )
                                     }
                                     MeroTab.CULTURE -> {
@@ -967,7 +1152,8 @@ private fun AuthenticatedShell(
                                                     dailyQuestionAnswer = ans,
                                                     successToast = toast
                                                 )
-                                            }
+                                            },
+                                            onOpenCustomReminders = { showCustomRemindersModal = true }
                                         )
                                     }
                                     MeroTab.PROFILE -> {
@@ -1002,6 +1188,7 @@ private fun AuthenticatedShell(
                                                 requestedMomentsTab = MomentsSubTab.TODOS
                                                 currentTab = MeroTab.EXPLORE
                                             },
+                                            onOpenCustomReminders = { showCustomRemindersModal = true },
                                             onEditProfile = { subRoute = SubScreenRoute.EDIT_PROFILE },
                                             onOpenSettings = { subRoute = SubScreenRoute.SETTINGS },
                                             onOpenHelpSafety = { showHelpDialog = true },
@@ -1048,7 +1235,7 @@ private fun AuthenticatedShell(
                             callRingtoneId = localPrefs.callRingtoneId,
                             callCustomRingtoneUri = localPrefs.callCustomRingtoneUri,
                             hapticEnabled = localPrefs.hapticFeedbackEnabled,
-                            onAcceptCall = viewModel::acceptIncomingCall,
+                            onApproveSide = viewModel::approveCallSide,
                             onDeclineOrEndCall = viewModel::declineOrEndCall,
                             onTransmitAudioChunk = viewModel::transmitCallAudioChunk,
                             onShowError = viewModel::showToast
@@ -1222,10 +1409,11 @@ private fun AuthenticatedShell(
     }
 
     inspectingProfile?.let { p ->
+        val isAlreadyInterested = p.uid in alreadyInterestedUids
         ProfileDetailSheet(
             profile = p,
             language = lang,
-            canSendInterest = !hasPendingOutgoing && p.uid != viewModel.currentUserId,
+            canSendInterest = !hasFixedMatch && !hasPendingOutgoing && dailyCooldownLabel == null && !isAlreadyInterested && p.uid != viewModel.currentUserId,
             onDismiss = { inspectingProfile = null },
             onInterested = { viewModel.sendInterest(p, s.activeRequestBanner) },
             onReport = { reportingTargetUid = p.uid },
@@ -1234,13 +1422,17 @@ private fun AuthenticatedShell(
                 viewModel.blockUser(p.uid, msg)
             },
             myProfile = session.publicProfile,
+            alreadyInterested = isAlreadyInterested,
+            cooldownLabel = dailyCooldownLabel,
             onSendCompliment = { compKey, compText ->
                 val toast = if (isNe) "🌸 गोप्य प्रशंसा पठाइयो!" else "🌸 Secret compliment sent!"
                 viewModel.sendSecretCompliment(p.uid, compKey, compText, toast)
             },
             onOpenCompatibility = {
                 compatibilityTargetProfile = p
-            }
+            },
+            hasFixedMatch = hasFixedMatch,
+            fixedMatchPartnerName = fixedMatchPartnerName
         )
     }
 
@@ -1261,7 +1453,14 @@ private fun AuthenticatedShell(
         HelpSafetyDialog(language = lang, onDismiss = { showHelpDialog = false })
     }
     if (showAboutDialog) {
-        AboutAppDialog(language = lang, onDismiss = { showAboutDialog = false })
+        AboutAppDialog(
+            language = lang,
+            onDismiss = { showAboutDialog = false },
+            onCheckGithubUpdates = {
+                GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+            },
+            onViewWhatsNew = { forceShowDisclaimer = true }
+        )
     }
     if (showSearchByIdDialog) {
         SearchByIdDialog(
@@ -1271,11 +1470,45 @@ private fun AuthenticatedShell(
             onProfileFound = { found -> inspectingProfile = found }
         )
     }
-    if (!disclaimerDismissedThisSession && viewModel.currentUserId !in localPrefs.acceptedDisclaimerUids) {
+    availableGithubUpdate?.let { release ->
+        GitHubUpdateDialog(
+            release = release,
+            language = lang,
+            onDownloadLatest = {
+                viewModel.dismissUpdateDialog()
+                GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+            },
+            onOpenReleasesPage = {
+                viewModel.dismissUpdateDialog()
+                GitHubUpdateManager.openExternalUrl(context, GitHubUpdateManager.TARGET_RELEASE_URL)
+            },
+            onDismiss = viewModel::dismissUpdateDialog
+        )
+    }
+    if (showCustomRemindersModal) {
+        CustomRemindersModal(
+            language = lang,
+            reminders = customReminders,
+            isBusy = isActionBusy,
+            hapticEnabled = localPrefs.hapticFeedbackEnabled,
+            onCreateReminder = { title, notes, category, remindAtMs, onDone ->
+                val toast = if (isNe) {
+                    "⏰ रिमाइन्डर सुरक्षित गरियो!"
+                } else {
+                    "⏰ Event reminder saved!"
+                }
+                viewModel.saveCustomReminder(context, title, notes, category, remindAtMs, toast, onDone)
+            },
+            onDeleteReminder = viewModel::deleteCustomReminder,
+            onDismiss = { showCustomRemindersModal = false }
+        )
+    }
+    if (forceShowDisclaimer || (!disclaimerDismissedThisSession && !localPrefs.hasAcceptedCurrentDisclaimer(viewModel.currentUserId))) {
         FirstDayCommunityDisclaimerDialog(
             language = lang,
             onAccept = {
                 disclaimerDismissedThisSession = true
+                forceShowDisclaimer = false
                 viewModel.markDisclaimerAccepted()
             }
         )

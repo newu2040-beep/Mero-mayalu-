@@ -1,9 +1,11 @@
 package com.example.core.designsystem
 
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.Base64
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,8 +15,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,10 +26,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,11 +44,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFlorist
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -61,18 +67,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -82,6 +102,281 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.domain.ChatMessage
+import com.example.core.media.MeroStorageMediaManager
+import com.example.core.util.MediaFormatters
+import com.example.core.util.MediaHelper
+import java.io.File
+
+/**
+ * Global adaptive background canvas rendered behind screens so Neumorphism, Glassmorphism,
+ * and Creamy Aesthetic styles each deliver an unmistakable, cohesive atmosphere.
+ */
+@Composable
+fun MeroScreenBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.bg)
+    ) {
+        when (uiStyle) {
+            MeroUiStyle.GLASSMORPHISM -> {
+                val topGlow = colors.primary.copy(alpha = if (colors.isDark) 0.34f else 0.24f)
+                val midGlow = lerp(colors.primary, colors.success, 0.45f)
+                    .copy(alpha = if (colors.isDark) 0.22f else 0.18f)
+                val lowerGlow = lerp(colors.primary, colors.surface2, 0.6f)
+                    .copy(alpha = if (colors.isDark) 0.28f else 0.22f)
+                val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(56.dp)
+                } else {
+                    Modifier
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    colors.bg,
+                                    lerp(colors.bg, colors.surface2, 0.55f),
+                                    colors.bg
+                                )
+                            )
+                        )
+                )
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(topGlow, Color.Transparent),
+                            center = Offset(w * 0.16f, h * 0.14f),
+                            radius = w * 0.62f
+                        ),
+                        radius = w * 0.62f,
+                        center = Offset(w * 0.16f, h * 0.14f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(midGlow, Color.Transparent),
+                            center = Offset(w * 0.88f, h * 0.42f),
+                            radius = w * 0.58f
+                        ),
+                        radius = w * 0.58f,
+                        center = Offset(w * 0.88f, h * 0.42f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(lowerGlow, Color.Transparent),
+                            center = Offset(w * 0.28f, h * 0.86f),
+                            radius = w * 0.65f
+                        ),
+                        radius = w * 0.65f,
+                        center = Offset(w * 0.28f, h * 0.86f)
+                    )
+                }
+            }
+            MeroUiStyle.NEUMORPHISM -> {
+                val highlight = Color.White.copy(alpha = if (colors.isDark) 0.04f else 0.35f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(highlight, colors.bg, lerp(colors.bg, Color.Black, 0.03f)),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height)
+                        )
+                    )
+                }
+            }
+            MeroUiStyle.CREAMY_AESTHETIC -> {
+                val creamAccent = lerp(colors.surface, colors.primary, 0.05f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(creamAccent, colors.bg, colors.bg)
+                        )
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
+
+/**
+ * Shared style-aware surface modifier that applies 3D Neumorphic extrusion/inset shadows,
+ * Glassmorphic translucent frost + specular border, or Creamy soft elevation depending on [LocalMeroUiStyle].
+ */
+@Composable
+fun Modifier.meroStyledSurface(
+    cornerRadius: Dp = MeroRadius.card,
+    isInset: Boolean = false,
+    fillColor: Color? = null,
+    borderColor: Color? = null
+): Modifier {
+    val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+    val effectiveFill = fillColor ?: if (isInset) colors.surface2 else colors.surface
+    val effectiveBorder = borderColor ?: colors.border
+    val shape = RoundedCornerShape(cornerRadius)
+
+    return when (uiStyle) {
+        MeroUiStyle.NEUMORPHISM -> {
+            val lightShadow = Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.80f)
+            val darkShadow = Color.Black.copy(alpha = if (colors.isDark) 0.44f else 0.14f)
+            this
+                .drawBehind {
+                    val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
+                    if (!isInset) {
+                        val dFar = 5.dp.toPx()
+                        val dNear = 2.dp.toPx()
+                        drawRoundRect(
+                            color = darkShadow.copy(alpha = darkShadow.alpha * 0.55f),
+                            topLeft = Offset(dFar, dFar),
+                            size = size,
+                            cornerRadius = cr
+                        )
+                        drawRoundRect(
+                            color = darkShadow,
+                            topLeft = Offset(dNear, dNear),
+                            size = size,
+                            cornerRadius = cr
+                        )
+                        drawRoundRect(
+                            color = lightShadow.copy(alpha = lightShadow.alpha * 0.55f),
+                            topLeft = Offset(-dFar, -dFar),
+                            size = size,
+                            cornerRadius = cr
+                        )
+                        drawRoundRect(
+                            color = lightShadow,
+                            topLeft = Offset(-dNear, -dNear),
+                            size = size,
+                            cornerRadius = cr
+                        )
+                    }
+                    drawRoundRect(
+                        color = effectiveFill,
+                        size = size,
+                        cornerRadius = cr
+                    )
+                    if (isInset) {
+                        val strokeW = 1.5.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(darkShadow, Color.Transparent, lightShadow),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            ),
+                            size = Size(size.width, size.height),
+                            cornerRadius = cr,
+                            style = Stroke(width = strokeW)
+                        )
+                    } else {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(lightShadow, effectiveBorder, darkShadow.copy(alpha = 0.08f)),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            ),
+                            size = size,
+                            cornerRadius = cr,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
+                .clip(shape)
+        }
+        MeroUiStyle.GLASSMORPHISM -> {
+            val sheenTop = Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.34f)
+            val sheenBot = Color.White.copy(alpha = if (colors.isDark) 0.02f else 0.06f)
+            val rimTop = Color.White.copy(alpha = if (colors.isDark) 0.30f else 0.88f)
+            this
+                .shadow(
+                    elevation = if (isInset) 0.dp else 4.dp,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = 0.12f),
+                    spotColor = Color.Black.copy(alpha = 0.16f)
+                )
+                .clip(shape)
+                .background(effectiveFill)
+                .drawBehind {
+                    val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
+                    if (!isInset) {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(sheenTop, sheenBot, Color.Transparent),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height * 0.7f)
+                            ),
+                            cornerRadius = cr
+                        )
+                    }
+                }
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(rimTop, effectiveBorder, rimTop.copy(alpha = rimTop.alpha * 0.55f))
+                    ),
+                    shape = shape
+                )
+        }
+        MeroUiStyle.CREAMY_AESTHETIC -> {
+            this
+                .shadow(
+                    elevation = if (isInset) 0.dp else 3.dp,
+                    shape = shape,
+                    ambientColor = colors.primary.copy(alpha = 0.08f),
+                    spotColor = Color.Black.copy(alpha = 0.08f)
+                )
+                .clip(shape)
+                .background(effectiveFill)
+                .border(1.dp, effectiveBorder, shape)
+        }
+    }
+}
+
+@Composable
+fun MeroSurfacePanel(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = MeroRadius.card,
+    isInset: Boolean = false,
+    fillColor: Color? = null,
+    borderColor: Color? = null,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val styledModifier = modifier
+        .meroStyledSurface(
+            cornerRadius = cornerRadius,
+            isInset = isInset,
+            fillColor = fillColor,
+            borderColor = borderColor
+        )
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+    Box(modifier = styledModifier, content = content)
+}
+
+@Composable
+fun meroModalContainerColor(): Color {
+    val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+    return if (uiStyle == MeroUiStyle.GLASSMORPHISM) {
+        colors.surface.copy(alpha = 0.95f)
+    } else {
+        colors.surface
+    }
+}
 
 @Composable
 fun MeroButton(
@@ -94,10 +389,56 @@ fun MeroButton(
     testTag: String = "mero_primary_button"
 ) {
     val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val darkShadow = Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.16f)
+    val lightShadow = Color.White.copy(alpha = if (colors.isDark) 0.10f else 0.75f)
+    val buttonModifier = modifier
+        .fillMaxWidth()
+        .height(48.dp)
+        .meroBouncyPress(interactionSource = interactionSource, enabled = enabled && !isLoading, pressedScale = 0.965f)
+        .let { base ->
+            when {
+                !enabled || isLoading -> base
+                uiStyle == MeroUiStyle.NEUMORPHISM -> base.drawBehind {
+                    val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        color = darkShadow,
+                        topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
+                        size = size,
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        color = lightShadow,
+                        topLeft = Offset(-2.dp.toPx(), -2.dp.toPx()),
+                        size = size,
+                        cornerRadius = cr
+                    )
+                }
+                uiStyle == MeroUiStyle.GLASSMORPHISM -> base.shadow(
+                    elevation = 6.dp,
+                    shape = RoundedCornerShape(MeroRadius.pill),
+                    ambientColor = colors.primary.copy(alpha = 0.25f),
+                    spotColor = colors.primary.copy(alpha = 0.30f)
+                )
+                else -> base.shadow(
+                    elevation = 3.dp,
+                    shape = RoundedCornerShape(MeroRadius.pill),
+                    ambientColor = colors.primary.copy(alpha = 0.16f),
+                    spotColor = colors.primary.copy(alpha = 0.18f)
+                )
+            }
+        }
+        .testTag(testTag)
+
     Button(
         onClick = onClick,
         enabled = enabled && !isLoading,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(MeroRadius.pill),
+        border = if (uiStyle == MeroUiStyle.GLASSMORPHISM && enabled) {
+            BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+        } else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.primary,
             contentColor = colors.onPrimary,
@@ -105,10 +446,7 @@ fun MeroButton(
             disabledContentColor = colors.textMuted
         ),
         contentPadding = PaddingValues(horizontal = MeroSpacing.lg),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag(testTag)
+        modifier = buttonModifier
     ) {
         if (isLoading) {
             CircularProgressIndicator(
@@ -146,19 +484,41 @@ fun MeroSecondaryButton(
     testTag: String = "mero_secondary_button"
 ) {
     val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+    val interactionSource = remember { MutableInteractionSource() }
     val fg = if (isDanger) colors.danger else colors.primary
+    val containerFill = when (uiStyle) {
+        MeroUiStyle.NEUMORPHISM -> colors.surface
+        MeroUiStyle.GLASSMORPHISM -> colors.surface
+        MeroUiStyle.CREAMY_AESTHETIC -> Color.Transparent
+    }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(MeroRadius.pill),
-        border = BorderStroke(1.dp, if (enabled) fg.copy(alpha = 0.5f) else colors.border),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) {
+                if (uiStyle == MeroUiStyle.GLASSMORPHISM) colors.border else fg
+            } else {
+                colors.border
+            }
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = containerFill,
             contentColor = fg,
             disabledContentColor = colors.textMuted
         ),
         contentPadding = PaddingValues(horizontal = MeroSpacing.lg),
         modifier = modifier
             .height(48.dp)
+            .meroBouncyPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.965f)
+            .let {
+                if (uiStyle == MeroUiStyle.NEUMORPHISM && enabled) {
+                    it.shadow(2.dp, RoundedCornerShape(MeroRadius.pill))
+                } else it
+            }
             .testTag(testTag)
     ) {
         if (leadingIcon != null) {
@@ -187,21 +547,40 @@ fun MeroIconButton(
     testTag: String = "mero_icon_button"
 ) {
     val colors = LocalMeroColors.current
-    Box(modifier = modifier) {
+    val uiStyle = LocalMeroUiStyle.current
+    val interactionSource = remember { MutableInteractionSource() }
+    var tapWiggleSeed by remember { mutableIntStateOf(0) }
+    val resolvedContainer = when {
+        containerColor != Color.Transparent -> containerColor
+        uiStyle == MeroUiStyle.NEUMORPHISM -> colors.surface
+        uiStyle == MeroUiStyle.GLASSMORPHISM -> colors.surface
+        else -> Color.Transparent
+    }
+    val hasBorder = containerColor == Color.Transparent &&
+        (uiStyle == MeroUiStyle.GLASSMORPHISM || uiStyle == MeroUiStyle.NEUMORPHISM)
+
+    Box(modifier = modifier.meroBouncyPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.92f)) {
         IconButton(
-            onClick = onClick,
+            onClick = {
+                tapWiggleSeed++
+                onClick()
+            },
             enabled = enabled,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(containerColor)
+                .background(resolvedContainer)
+                .let { if (hasBorder) it.border(1.dp, colors.border, CircleShape) else it }
                 .testTag(testTag)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = if (enabled) tint else colors.textMuted,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier
+                    .size(24.dp)
+                    .meroMicroWiggle(trigger = tapWiggleSeed, enabled = enabled, maxAngleDeg = 6f)
             )
         }
         if (badgeCount > 0) {
@@ -231,13 +610,20 @@ fun MeroCard(
     contentPadding: Dp = MeroSpacing.md,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val colors = LocalMeroColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     val baseModifier = modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(MeroRadius.card))
-        .background(colors.surface)
-        .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.card))
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .let {
+            if (onClick != null) {
+                it.meroBouncyPress(interactionSource = interactionSource, enabled = true, pressedScale = 0.985f)
+            } else it
+        }
+        .meroStyledSurface(cornerRadius = MeroRadius.card)
+        .let {
+            if (onClick != null) {
+                it.clickable(interactionSource = interactionSource, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            } else it
+        }
         .padding(contentPadding)
     Column(
         verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -324,7 +710,13 @@ fun MeroInput(
     testTag: String = "mero_input"
 ) {
     val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
     val fontFamily = LocalMeroFontFamily.current
+    val containerColor = when (uiStyle) {
+        MeroUiStyle.NEUMORPHISM -> colors.surface2
+        MeroUiStyle.GLASSMORPHISM -> colors.surface2
+        MeroUiStyle.CREAMY_AESTHETIC -> colors.surface
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
         modifier = modifier.fillMaxWidth()
@@ -358,8 +750,8 @@ fun MeroInput(
             keyboardOptions = keyboardOptions,
             shape = RoundedCornerShape(MeroRadius.small),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.surface,
-                unfocusedContainerColor = colors.surface,
+                focusedContainerColor = containerColor,
+                unfocusedContainerColor = containerColor,
                 focusedBorderColor = colors.primary,
                 unfocusedBorderColor = colors.border,
                 errorBorderColor = colors.danger,
@@ -390,25 +782,48 @@ fun MeroChip(
     testTag: String = "mero_chip"
 ) {
     val colors = LocalMeroColors.current
+    val uiStyle = LocalMeroUiStyle.current
+    val motion = LocalMeroMotionConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val unselectedBg = when (uiStyle) {
+        MeroUiStyle.NEUMORPHISM -> colors.surface
+        MeroUiStyle.GLASSMORPHISM -> colors.surface2
+        MeroUiStyle.CREAMY_AESTHETIC -> colors.surface2
+    }
     val bg by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.surface2,
-        animationSpec = tween(180),
+        targetValue = if (selected) colors.primary else unselectedBg,
+        animationSpec = motion.smoothTween(),
         label = "chip_bg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) colors.onPrimary else colors.text,
-        animationSpec = tween(180),
+        animationSpec = motion.smoothTween(),
         label = "chip_fg"
+    )
+    val chipScale by animateFloatAsState(
+        targetValue = if (selected && !motion.reducedMotion) 1.03f else 1f,
+        animationSpec = motion.bouncySpring(dampingRatio = 0.52f),
+        label = "chip_selected_scale"
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .defaultMinSize(minHeight = 44.dp)
+            .meroBouncyPress(interactionSource = interactionSource, enabled = true, pressedScale = 0.94f)
+            .graphicsLayer {
+                scaleX = chipScale
+                scaleY = chipScale
+            }
+            .let { base ->
+                if (!selected && uiStyle == MeroUiStyle.NEUMORPHISM) {
+                    base.shadow(2.dp, RoundedCornerShape(MeroRadius.pill))
+                } else base
+            }
             .clip(RoundedCornerShape(MeroRadius.pill))
             .background(bg)
             .border(1.dp, if (selected) colors.primary else colors.border, RoundedCornerShape(MeroRadius.pill))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
             .padding(horizontal = MeroSpacing.md, vertical = MeroSpacing.sm)
             .testTag(testTag)
     ) {
@@ -417,7 +832,9 @@ fun MeroChip(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier
+                    .size(20.dp)
+                    .meroMicroWiggle(trigger = selected, enabled = selected, maxAngleDeg = 5.5f)
             )
             Spacer(Modifier.width(MeroSpacing.xs))
         }
@@ -496,11 +913,8 @@ fun MeroBottomNav(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = MeroSpacing.lg, vertical = MeroSpacing.sm)
     ) {
-        Surface(
-            shape = RoundedCornerShape(MeroRadius.pill),
-            color = colors.surface.copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, colors.border),
-            shadowElevation = 8.dp,
+        MeroSurfacePanel(
+            cornerRadius = MeroRadius.pill,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
@@ -532,17 +946,20 @@ fun MeroBottomNav(
                 )
 
                 // Center distinctive circular action (Lotus / Discovery & Culture quick lens)
+                val lotusInteraction = remember { MutableInteractionSource() }
+                val lotusSelected = currentTab == MeroTab.EXPLORE
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(48.dp)
+                        .meroBouncyPress(interactionSource = lotusInteraction, enabled = true, pressedScale = 0.90f)
+                        .meroMicroWiggle(trigger = lotusSelected, enabled = lotusSelected, maxAngleDeg = 7f)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(colors.primary, colors.primary.copy(alpha = 0.78f))
-                            )
-                        )
-                        .clickable { onSelectTab(MeroTab.EXPLORE) }
+                        .background(colors.primary)
+                        .clickable(
+                            interactionSource = lotusInteraction,
+                            indication = androidx.compose.foundation.LocalIndication.current
+                        ) { onSelectTab(MeroTab.EXPLORE) }
                         .testTag("nav_center_lotus")
                 ) {
                     Icon(
@@ -585,17 +1002,29 @@ private fun BottomNavItem(
     badge: Int = 0
 ) {
     val colors = LocalMeroColors.current
+    val motion = LocalMeroMotionConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     val fg by animateColorAsState(
         targetValue = if (selected) colors.primary else colors.textMuted,
-        animationSpec = tween(180),
+        animationSpec = motion.smoothTween(),
         label = "nav_fg"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected && !motion.reducedMotion) 1.1f else 1f,
+        animationSpec = motion.bouncySpring(dampingRatio = 0.50f),
+        label = "nav_icon_scale"
     )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 48.dp)
+            .meroBouncyPress(interactionSource = interactionSource, enabled = true, pressedScale = 0.92f)
             .clip(RoundedCornerShape(MeroRadius.small))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
             .padding(vertical = MeroSpacing.xs)
             .testTag(testTag)
     ) {
@@ -603,7 +1032,14 @@ private fun BottomNavItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+                    .meroMicroWiggle(trigger = selected, enabled = selected, maxAngleDeg = 5f)
+            ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
@@ -656,10 +1092,10 @@ fun MeroLotusEmblem(size: Dp, tint: Color, modifier: Modifier = Modifier) {
             cubicTo(w * 0.62f, h * 0.42f, w * 0.56f, h * 0.64f, w * 0.5f, h * 0.86f)
             close()
         }
-        drawPath(left, tint.copy(alpha = 0.75f))
-        drawPath(right, tint.copy(alpha = 0.75f))
+        drawPath(left, tint)
+        drawPath(right, tint)
         drawPath(center, tint)
-        drawCircle(tint.copy(alpha = 0.9f), radius = w * 0.06f, center = Offset(w * 0.5f, h * 0.08f))
+        drawCircle(tint, radius = w * 0.06f, center = Offset(w * 0.5f, h * 0.08f))
     }
 }
 
@@ -698,16 +1134,8 @@ fun MeroAvatarImage(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        colors.primary.copy(alpha = 0.24f),
-                        colors.surface2,
-                        colors.primary.copy(alpha = 0.14f)
-                    )
-                )
-            )
-            .border(2.dp, colors.surface, CircleShape)
+            .background(colors.surface2)
+            .border(2.dp, colors.border, CircleShape)
     ) {
         if (bitmap != null) {
             Image(
@@ -719,7 +1147,7 @@ fun MeroAvatarImage(
         } else {
             MeroLotusEmblem(
                 size = size * 0.68f,
-                tint = colors.primary.copy(alpha = 0.16f)
+                tint = colors.border
             )
             Text(
                 text = initials,
@@ -738,37 +1166,55 @@ fun MeroAvatarImage(
 fun MeroPhotoBox(
     photoData: String?,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    preserveAspectRatio: Boolean = false
 ) {
     val colors = LocalMeroColors.current
-    val bitmap = remember(photoData) {
+    val decoded = remember(photoData) {
         if (photoData.isNullOrBlank()) null
-        else runCatching {
-            val clean = photoData.substringAfter("base64,", photoData)
-            val bytes = Base64.decode(clean, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+        else if (photoData.startsWith("http://") || photoData.startsWith("https://")) null
+        else MediaHelper.decodeDataUriBitmap(photoData)
     }
+    var remoteBitmap by remember(photoData) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var isLoadingRemote by remember(photoData) {
+        mutableStateOf(photoData != null && (photoData.startsWith("http://") || photoData.startsWith("https://")))
+    }
+    if (photoData != null && (photoData.startsWith("http://") || photoData.startsWith("https://"))) {
+        LaunchedEffect(photoData) {
+            isLoadingRemote = true
+            val bytes = MeroStorageMediaManager.downloadRemoteImageBytes(photoData)
+            remoteBitmap = bytes?.let { MediaHelper.decodeUprightBitmap(it) }
+            isLoadingRemote = false
+        }
+    }
+
+    val bitmap = decoded ?: remoteBitmap
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     val initials = remember(contentDescription) { extractInitials(contentDescription) }
+
+    val containerModifier = if (preserveAspectRatio && bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+        val ratio = MediaFormatters.computeDisplayAspectRatio(bitmap.width, bitmap.height) ?: 1f
+        modifier.aspectRatio(ratio)
+    } else {
+        modifier
+    }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.background(
-            Brush.verticalGradient(
-                colors = listOf(
-                    colors.surface2,
-                    colors.primary.copy(alpha = 0.22f),
-                    colors.surface
-                )
-            )
-        )
+        modifier = containerModifier.background(colors.surface2)
     ) {
-        if (bitmap != null) {
+        if (imageBitmap != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = imageBitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = if (preserveAspectRatio) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
+            )
+        } else if (isLoadingRemote) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = colors.primary,
+                strokeWidth = 2.5.dp
             )
         } else {
             Column(
@@ -781,18 +1227,293 @@ fun MeroPhotoBox(
                     modifier = Modifier
                         .size(88.dp)
                         .clip(CircleShape)
-                        .background(colors.surface.copy(alpha = 0.85f))
-                        .border(2.dp, colors.primary.copy(alpha = 0.35f), CircleShape)
+                        .background(colors.surface)
+                        .border(2.dp, colors.primary, CircleShape)
                 ) {
                     MeroLotusEmblem(
                         size = 56.dp,
-                        tint = colors.primary.copy(alpha = 0.22f)
+                        tint = colors.border
                     )
                     Text(
                         text = initials,
                         style = MeroType.Title.copy(color = colors.primary, fontWeight = FontWeight.Bold)
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Sharp, aspect-ratio-preserving preview for shared chat photos, video thumbnails, and feed media.
+ * Supports base64 data URIs, local cache files, and Firebase Storage HTTPS URLs without forced
+ * square cropping or stretching.
+ */
+@Composable
+fun MeroMediaPreviewImage(
+    messageId: String = "",
+    mediaData: String = "",
+    mediaUrl: String = "",
+    thumbnailData: String = "",
+    thumbnailUrl: String = "",
+    naturalWidth: Int = 0,
+    naturalHeight: Int = 0,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val colors = LocalMeroColors.current
+
+    val inlineSeed = remember(thumbnailData, mediaData) {
+        when {
+            mediaData.isNotBlank() && !mediaData.startsWith("data:video") -> mediaData
+            thumbnailData.isNotBlank() -> thumbnailData
+            else -> ""
+        }
+    }
+    var loadedBitmap by remember(messageId, inlineSeed) {
+        mutableStateOf(inlineSeed.takeIf { it.isNotBlank() }?.let { MediaHelper.decodeDataUriBitmap(it) })
+    }
+    val rawRemote = thumbnailUrl.ifBlank {
+        if (mediaUrl.isNotBlank() && !mediaData.startsWith("data:video")) mediaUrl else ""
+    }
+    val remoteTarget = rawRemote.takeIf { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
+    var isLoading by remember(messageId, remoteTarget) {
+        mutableStateOf(loadedBitmap == null && (remoteTarget.isNotBlank() || messageId.isNotBlank()))
+    }
+    var loadFailed by remember(messageId, remoteTarget) { mutableStateOf(false) }
+
+    if (loadedBitmap == null && (remoteTarget.isNotBlank() || messageId.isNotBlank())) {
+        LaunchedEffect(messageId, remoteTarget) {
+            isLoading = loadedBitmap == null
+            loadFailed = false
+            val thumbCacheFile = if (messageId.isNotBlank()) {
+                File(MeroStorageMediaManager.cacheDir(context), "${messageId}_thumb.jpg")
+            } else null
+
+            val thumbBytes = thumbCacheFile?.takeIf { it.exists() && it.length() > 0L }?.readBytes()
+            if (thumbBytes != null) {
+                MediaHelper.decodeUprightBitmap(thumbBytes)?.let { loadedBitmap = it }
+                isLoading = false
+                if (loadedBitmap != null) return@LaunchedEffect
+            }
+
+            if (messageId.isNotBlank()) {
+                val cachedMedia = MeroStorageMediaManager.findCachedMediaFile(context, messageId)
+                if (cachedMedia != null && !cachedMedia.name.endsWith(".mp4") && !cachedMedia.name.endsWith(".m4a")) {
+                    val bmp = runCatching { MediaHelper.decodeUprightBitmap(cachedMedia.readBytes()) }.getOrNull()
+                    if (bmp != null) {
+                        loadedBitmap = bmp
+                        isLoading = false
+                        return@LaunchedEffect
+                    }
+                }
+            }
+
+            if (remoteTarget.isNotBlank()) {
+                val remoteBytes = MeroStorageMediaManager.downloadRemoteImageBytes(remoteTarget)
+                if (remoteBytes != null && remoteBytes.isNotEmpty()) {
+                    thumbCacheFile?.let { runCatching { it.writeBytes(remoteBytes) } }
+                    val bmp = MediaHelper.decodeUprightBitmap(remoteBytes)
+                    if (bmp != null) {
+                        loadedBitmap = bmp
+                    } else {
+                        loadFailed = loadedBitmap == null
+                    }
+                } else {
+                    loadFailed = loadedBitmap == null
+                }
+            }
+            isLoading = false
+        }
+    }
+
+    val effW = naturalWidth.takeIf { it > 0 } ?: (loadedBitmap?.width ?: 0)
+    val effH = naturalHeight.takeIf { it > 0 } ?: (loadedBitmap?.height ?: 0)
+    val computedRatio = MediaFormatters.computeDisplayAspectRatio(effW, effH) ?: (4f / 3f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 120.dp, max = 380.dp)
+            .aspectRatio(computedRatio, matchHeightConstraintsFirst = computedRatio < 1f)
+            .background(colors.surface2)
+    ) {
+        val bmp = loadedBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = remember(bmp) { bmp.asImageBitmap() },
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = colors.primary,
+                strokeWidth = 2.5.dp
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(MeroSpacing.xs),
+                modifier = Modifier.padding(MeroSpacing.md)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+                if (loadFailed) {
+                    Text(
+                        text = "Preview unavailable",
+                        style = MeroType.Caption.copy(color = colors.textMuted)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Renders custom gallery stickers (PNG, WEBP, GIF) transparently without opaque frames,
+ * preserving alpha channels, original aspect ratio, and animated playback when supported.
+ */
+@Composable
+fun MeroStickerImage(
+    message: ChatMessage,
+    conversationId: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val colors = LocalMeroColors.current
+
+    var stickerFile by remember(message.id, message.mediaUrl) { mutableStateOf<File?>(null) }
+    var stickerBitmap by remember(message.id, message.mediaData) {
+        mutableStateOf(
+            if (message.mediaData.isNotBlank()) MediaHelper.decodeDataUriBitmap(message.mediaData)
+            else null
+        )
+    }
+    var isLoading by remember(message.id) {
+        mutableStateOf(stickerBitmap == null && message.mediaData.isBlank())
+    }
+
+    LaunchedEffect(message.id, message.mediaUrl, message.mediaChunkCount) {
+        val cached = MeroStorageMediaManager.findCachedMediaFile(context, message.id)
+        if (cached != null && cached.exists() && cached.length() > 0L) {
+            stickerFile = cached
+            if (stickerBitmap == null) {
+                stickerBitmap = runCatching { BitmapFactory.decodeFile(cached.absolutePath) }.getOrNull()
+            }
+            isLoading = false
+            return@LaunchedEffect
+        }
+
+        if (message.mediaData.isNotBlank()) {
+            val cleanB64 = message.mediaData.substringAfter("base64,", message.mediaData)
+            val bytes = runCatching { Base64.decode(cleanB64, Base64.DEFAULT) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                val ext = MediaFormatters.extensionForMime(message.mediaMimeType, "png")
+                val out = File(MeroStorageMediaManager.cacheDir(context), "${message.id}_media.$ext")
+                runCatching {
+                    out.parentFile?.mkdirs()
+                    out.writeBytes(bytes)
+                    stickerFile = out
+                }
+                if (stickerBitmap == null) {
+                    stickerBitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                }
+                isLoading = false
+                return@LaunchedEffect
+            }
+        }
+
+        isLoading = true
+        val resolved = MeroStorageMediaManager.resolvePlayableLocalFile(
+            context = context,
+            message = message,
+            conversationIdHint = conversationId
+        ).getOrNull()
+        if (resolved != null && resolved.exists() && resolved.length() > 0L) {
+            stickerFile = resolved
+            if (stickerBitmap == null) {
+                stickerBitmap = runCatching { BitmapFactory.decodeFile(resolved.absolutePath) }.getOrNull()
+            }
+        }
+        isLoading = false
+    }
+
+    val isPotentiallyAnimated = remember(message.mediaMimeType, stickerFile?.name) {
+        val mime = message.mediaMimeType.lowercase()
+        val ext = stickerFile?.extension?.lowercase().orEmpty()
+        mime == "image/gif" || mime == "image/webp" || ext == "gif" || ext == "webp"
+    }
+
+    val effW = message.mediaWidth.takeIf { it > 0 } ?: (stickerBitmap?.width ?: 180)
+    val effH = message.mediaHeight.takeIf { it > 0 } ?: (stickerBitmap?.height ?: 180)
+    val ratio = MediaFormatters.computeDisplayAspectRatio(effW, effH, minRatio = 0.45f, maxRatio = 2.2f) ?: 1f
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .widthIn(min = 96.dp, max = 188.dp)
+            .heightIn(min = 96.dp, max = 188.dp)
+            .aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f)
+    ) {
+        val file = stickerFile
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isPotentiallyAnimated && file != null && file.exists()) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.widget.ImageView(ctx).apply {
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        adjustViewBounds = true
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    }
+                },
+                update = { imageView ->
+                    imageView.contentDescription = contentDescription
+                    val decodedDrawable = runCatching {
+                        val src = android.graphics.ImageDecoder.createSource(file)
+                        android.graphics.ImageDecoder.decodeDrawable(src)
+                    }.getOrNull()
+                    if (decodedDrawable != null) {
+                        imageView.setImageDrawable(decodedDrawable)
+                        if (decodedDrawable is android.graphics.drawable.AnimatedImageDrawable) {
+                            decodedDrawable.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                            decodedDrawable.start()
+                        }
+                    } else if (stickerBitmap != null) {
+                        imageView.setImageBitmap(stickerBitmap)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val bmp = stickerBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = remember(bmp) { bmp.asImageBitmap() },
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    color = colors.primary,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = contentDescription,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
     }
@@ -839,7 +1560,7 @@ fun MeroBannerImage(
                         .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(colors.primary, colors.primary.copy(alpha = 0.55f), colors.surface2)
+                                colors = listOf(colors.primary, colors.surface2)
                             )
                         )
                 )
@@ -1049,8 +1770,7 @@ fun MeroPresenceBadge(
 ) {
     val colors = LocalMeroColors.current
     val pillBg = when {
-        onDarkBackground -> Color.Black.copy(alpha = 0.52f)
-        isOnline -> colors.success.copy(alpha = 0.14f)
+        onDarkBackground -> Color(0xFF1A0C13)
         else -> colors.surface2
     }
     val textColor = when {
@@ -1058,9 +1778,15 @@ fun MeroPresenceBadge(
         isOnline -> colors.success
         else -> colors.textMuted
     }
+    val pillBorder = when {
+        onDarkBackground -> BorderStroke(1.dp, Color(0xFF4B283A))
+        isOnline -> BorderStroke(1.dp, colors.success)
+        else -> BorderStroke(1.dp, colors.border)
+    }
     Surface(
         shape = RoundedCornerShape(MeroRadius.pill),
         color = pillBg,
+        border = pillBorder,
         modifier = modifier
     ) {
         Row(
@@ -1071,7 +1797,7 @@ fun MeroPresenceBadge(
             MeroPresenceDot(
                 isOnline = isOnline,
                 size = 8.dp,
-                borderColor = if (onDarkBackground) Color.White.copy(alpha = 0.7f) else colors.surface
+                borderColor = if (onDarkBackground) Color.White else colors.surface
             )
             Text(
                 text = label,
@@ -1085,3 +1811,209 @@ fun MeroPresenceBadge(
         }
     }
 }
+
+/**
+ * Interactive preview card rendered inside Settings -> Appearance so users see
+ * the genuine tactile look of Neumorphism, Glassmorphism, or Creamy Aesthetic before switching.
+ */
+@Composable
+fun MeroUiStylePreviewCard(
+    uiStyle: MeroUiStyle,
+    themeCatalog: MeroThemeCatalog,
+    isDark: Boolean,
+    isSelected: Boolean,
+    title: String,
+    subtitle: String,
+    badgeLabel: String,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "settings_ui_style_${uiStyle.id}"
+) {
+    val activeColors = LocalMeroColors.current
+    val previewColors = remember(themeCatalog, isDark, uiStyle) {
+        tokensFor(catalog = themeCatalog, dark = isDark, uiStyle = uiStyle)
+    }
+
+    MeroSurfacePanel(
+        cornerRadius = MeroRadius.card,
+        borderColor = if (isSelected) activeColors.primary else activeColors.border,
+        onClick = onSelect,
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.dp, activeColors.primary, RoundedCornerShape(MeroRadius.card))
+                } else {
+                    Modifier
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(MeroSpacing.md)
+        ) {
+            // Live miniature preview canvas in the target UI style
+            CompositionLocalProvider(
+                LocalMeroColors provides previewColors,
+                LocalMeroUiStyle provides uiStyle
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp)
+                        .clip(RoundedCornerShape(MeroRadius.small))
+                        .border(1.dp, previewColors.border, RoundedCornerShape(MeroRadius.small))
+                ) {
+                    MeroScreenBackground {
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(MeroSpacing.sm)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                MeroSurfacePanel(
+                                    cornerRadius = MeroRadius.small,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = MeroSpacing.sm)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(previewColors.primary)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(MeroRadius.pill))
+                                                .background(previewColors.textMuted.copy(alpha = 0.35f))
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(MeroSpacing.sm))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .clip(RoundedCornerShape(MeroRadius.pill))
+                                        .background(previewColors.primary)
+                                        .padding(horizontal = MeroSpacing.sm)
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MeroType.Caption.copy(
+                                            color = previewColors.onPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                MeroSurfacePanel(
+                                    cornerRadius = MeroRadius.pill,
+                                    isInset = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = MeroSpacing.sm)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.55f)
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(MeroRadius.pill))
+                                                .background(previewColors.textMuted.copy(alpha = 0.4f))
+                                        )
+                                    }
+                                }
+                                MeroSurfacePanel(
+                                    cornerRadius = MeroRadius.pill,
+                                    fillColor = previewColors.primary,
+                                    borderColor = Color.Transparent,
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .height(24.dp)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MeroType.Body.copy(
+                            color = if (isSelected) activeColors.primary else activeColors.text,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MeroType.Caption.copy(color = activeColors.textMuted),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) activeColors.primary else activeColors.surface2)
+                        .border(
+                            1.dp,
+                            if (isSelected) activeColors.primary else activeColors.border,
+                            CircleShape
+                        )
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = title,
+                            tint = activeColors.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

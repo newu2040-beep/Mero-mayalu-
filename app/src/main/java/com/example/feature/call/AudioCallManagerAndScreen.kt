@@ -36,8 +36,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -53,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,6 +75,7 @@ import com.example.core.designsystem.MeroButton
 import com.example.core.designsystem.MeroCard
 import com.example.core.designsystem.MeroIconButton
 import com.example.core.designsystem.MeroRadius
+import com.example.core.designsystem.MeroScreenBackground
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
@@ -298,7 +302,7 @@ fun MutualConsentCallOverlay(
     callRingtoneId: String = MeroRingtoneCatalog.ID_HIMALAYAN_FLUTE,
     callCustomRingtoneUri: String = "",
     hapticEnabled: Boolean = true,
-    onAcceptCall: (String) -> Unit,
+    onApproveSide: (String, Boolean) -> Unit,
     onDeclineOrEndCall: (String, String) -> Unit,
     onTransmitAudioChunk: (CallSession, String, Int) -> Unit,
     onShowError: (String) -> Unit
@@ -311,11 +315,16 @@ fun MutualConsentCallOverlay(
     val isCaller = callSession.callerUid == currentUid
     val partnerName = if (isCaller) callSession.calleeName else callSession.callerName
     val partnerPhoto = if (isCaller) callSession.calleePhoto else callSession.callerPhoto
+    val myApproved = if (isCaller) callSession.callerApproved else callSession.calleeApproved
+    val partnerApproved = if (isCaller) callSession.calleeApproved else callSession.callerApproved
+    val bothApproved = callSession.callerApproved && callSession.calleeApproved
 
     var durationSec by remember(callSession.id) { mutableIntStateOf(0) }
     var isMuted by remember(callSession.id) { mutableStateOf(false) }
     var isSpeaker by remember(callSession.id) { mutableStateOf(false) }
     var micLevel by remember(callSession.id) { mutableIntStateOf(12) }
+    var autoApproveCancelled by remember(callSession.id) { mutableStateOf(false) }
+    var nowMs by remember(callSession.id) { mutableLongStateOf(System.currentTimeMillis()) }
 
     val audioEngine = remember(callSession.id) { RealTimeCallAudioEngine(context.applicationContext) }
 
@@ -343,8 +352,8 @@ fun MutualConsentCallOverlay(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (!isCaller && callSession.status == "RINGING") {
-                onAcceptCall(callSession.id)
+            if (callSession.status == "RINGING" && !myApproved) {
+                onApproveSide(callSession.id, isCaller)
             } else if (callSession.status == "ACCEPTED") {
                 audioEngine.startAcceptedSession { chunk, seq ->
                     onTransmitAudioChunk(callSession, chunk, seq)
@@ -355,6 +364,40 @@ fun MutualConsentCallOverlay(
                 if (isNe) "अडियो कलका लागि माइक्रोफोन अनुमति आवश्यक छ।"
                 else "Microphone permission is required for audio calls."
             )
+        }
+    }
+
+    // Auto-Approve in custom time when enabled on the call session
+    LaunchedEffect(
+        callSession.id,
+        callSession.status,
+        callSession.autoApproveEnabled,
+        callSession.autoApproveAtMs,
+        autoApproveCancelled,
+        myApproved
+    ) {
+        if (callSession.status == "RINGING" &&
+            callSession.autoApproveEnabled &&
+            callSession.autoApproveAtMs > 0L &&
+            !autoApproveCancelled &&
+            !myApproved
+        ) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                if (nowMs >= callSession.autoApproveAtMs) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        onApproveSide(callSession.id, isCaller)
+                    } else {
+                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                    break
+                }
+                delay(250L)
+            }
         }
     }
 
@@ -410,15 +453,15 @@ fun MutualConsentCallOverlay(
         "$mins:$secs"
     }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg.copy(alpha = 0.96f))
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(MeroSpacing.lg)
-            .testTag("mutual_consent_call_overlay")
-    ) {
+    MeroScreenBackground {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(MeroSpacing.lg)
+                .testTag("mutual_consent_call_overlay")
+        ) {
         MeroCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -429,6 +472,7 @@ fun MutualConsentCallOverlay(
                 verticalArrangement = Arrangement.spacedBy(MeroSpacing.lg),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(MeroSpacing.md)
             ) {
                 // Mutual Consent Privacy Badge
@@ -472,49 +516,140 @@ fun MutualConsentCallOverlay(
                 when (callSession.status) {
                     "RINGING" -> {
                         Text(
-                            text = if (isCaller) {
-                                if (isNe) "कल जाँदैछ... ${partnerName} ले स्वीकार गरेपछि मात्र माइक सक्रिय हुनेछ।"
-                                else "Ringing... HD audio begins only after $partnerName accepts."
-                            } else {
-                                if (isNe) "${partnerName} बाट HD अडियो कल आउँदैछ। स्वीकार गरेपछि मात्र आवाज जोडिनेछ।"
-                                else "Incoming HD audio call from $partnerName. Audio starts only if you accept."
+                            text = when {
+                                bothApproved || (myApproved && !partnerApproved) -> {
+                                    if (isNe) "तपाईंले कल स्वीकृत गर्नुभयो। ${partnerName} को स्वीकृति पर्खिंदै..."
+                                    else "You approved this call. Waiting for $partnerName to approve before audio starts."
+                                }
+                                isCaller -> {
+                                    if (isNe) "दुवै पक्ष (तपाईं र ${partnerName}) ले स्वीकृत गरेपछि मात्र HD अडियो सुरु हुनेछ।"
+                                    else "Dual approval required: HD audio begins only after both you and $partnerName approve."
+                                }
+                                else -> {
+                                    if (isNe) "${partnerName} बाट HD अडियो कल आउँदैछ। दुवैको स्वीकृतिपछि मात्र आवाज जोडिनेछ।"
+                                    else "Incoming HD audio call from $partnerName. Both sides must approve before audio starts."
+                                }
                             },
                             style = MeroType.Body.copy(color = colors.textMuted),
                             textAlign = TextAlign.Center
                         )
 
-                        Spacer(Modifier.height(MeroSpacing.sm))
+                        // Caller & Callee Approval Status Chips
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(MeroRadius.small),
+                                color = colors.surface2,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (callSession.callerApproved) colors.success else colors.border
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("call_caller_status_pill")
+                            ) {
+                                Text(
+                                    text = if (callSession.callerApproved) s.callCallerApprovedLabel
+                                    else "${callSession.callerName.ifBlank { "Caller" }}: ${s.callPendingApprovalLabel}",
+                                    style = MeroType.Caption.copy(
+                                        color = if (callSession.callerApproved) colors.success else colors.textMuted,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(MeroSpacing.sm)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(MeroRadius.small),
+                                color = colors.surface2,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (callSession.calleeApproved) colors.success else colors.border
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("call_callee_status_pill")
+                            ) {
+                                Text(
+                                    text = if (callSession.calleeApproved) s.callCalleeApprovedLabel
+                                    else "${callSession.calleeName.ifBlank { "Callee" }}: ${s.callPendingApprovalLabel}",
+                                    style = MeroType.Caption.copy(
+                                        color = if (callSession.calleeApproved) colors.success else colors.textMuted,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(MeroSpacing.sm)
+                                )
+                            }
+                        }
 
-                        if (isCaller) {
-                            // Caller outgoing controls
-                            MeroButton(
-                                text = if (isNe) "कल रद्द गर्नुहोस्" else "Cancel Call",
-                                leadingIcon = Icons.Filled.CallEnd,
+                        if (callSession.autoApproveEnabled && callSession.autoApproveAtMs > 0L && !autoApproveCancelled && !myApproved) {
+                            val remainingSec = ((callSession.autoApproveAtMs - nowMs).coerceAtLeast(0L) + 999L) / 1000L
+                            Surface(
+                                shape = RoundedCornerShape(MeroRadius.small),
+                                color = colors.surface2,
+                                border = BorderStroke(1.dp, colors.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("call_auto_approve_countdown_card")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(MeroSpacing.sm),
+                                    modifier = Modifier.padding(MeroSpacing.md)
+                                ) {
+                                    Text(
+                                        text = if (isNe) {
+                                            "कस्टम स्वत: स्वीकृति: ${remainingSec} सेकेन्डमा कल स्वतः स्वीकृत हुनेछ"
+                                        } else {
+                                            "Auto-Approve in ${remainingSec}s (${callSession.autoApproveDelaySec}s timer)"
+                                        },
+                                        style = MeroType.Caption.copy(
+                                            color = colors.primary,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        textAlign = TextAlign.Center
+                                    )
+                                    MeroSecondaryButton(
+                                        text = if (isNe) "स्वत: स्वीकृति रोक्नुहोस्" else "Cancel Auto-Approve",
+                                        onClick = { autoApproveCancelled = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "call_cancel_auto_approve_button"
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(MeroSpacing.xs))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(MeroSpacing.md),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            MeroSecondaryButton(
+                                text = if (isCaller) {
+                                    if (isNe) "कल रद्द" else "Cancel"
+                                } else {
+                                    if (isNe) "अस्वीकार" else "Decline"
+                                },
+                                isDanger = true,
                                 onClick = {
                                     MeroSoundAndHapticHelper.triggerHaptic(context, enabled = hapticEnabled)
-                                    onDeclineOrEndCall(callSession.id, "ENDED")
+                                    MeroSoundAndHapticHelper.stopIncomingCallRingtone()
+                                    onDeclineOrEndCall(callSession.id, if (isCaller) "ENDED" else "DECLINED")
                                 },
-                                testTag = "call_cancel_outgoing_button"
+                                modifier = Modifier.weight(1f),
+                                testTag = if (isCaller) "call_cancel_outgoing_button" else "call_decline_incoming_button"
                             )
-                        } else {
-                            // Callee incoming controls: Accept or Decline
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(MeroSpacing.md),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                MeroSecondaryButton(
-                                    text = if (isNe) "अस्वीकार" else "Decline",
-                                    isDanger = true,
-                                    onClick = {
-                                        MeroSoundAndHapticHelper.triggerHaptic(context, enabled = hapticEnabled)
-                                        MeroSoundAndHapticHelper.stopIncomingCallRingtone()
-                                        onDeclineOrEndCall(callSession.id, "DECLINED")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "call_decline_incoming_button"
-                                )
+                            if (!myApproved) {
                                 MeroButton(
-                                    text = if (isNe) "स्वीकार गर्नुहोस्" else "Accept Call",
+                                    text = s.callApproveButton,
                                     leadingIcon = Icons.Filled.Call,
                                     onClick = {
                                         MeroSoundAndHapticHelper.triggerHaptic(context, enabled = hapticEnabled)
@@ -524,14 +659,33 @@ fun MutualConsentCallOverlay(
                                             Manifest.permission.RECORD_AUDIO
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (granted) {
-                                            onAcceptCall(callSession.id)
+                                            onApproveSide(callSession.id, isCaller)
                                         } else {
                                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    testTag = "call_accept_incoming_button"
+                                    testTag = "call_approve_button"
                                 )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(MeroRadius.pill),
+                                    color = colors.surface2,
+                                    border = BorderStroke(1.dp, colors.success),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("call_waiting_partner_approval_pill")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = MeroSpacing.sm)) {
+                                        Text(
+                                            text = if (isNe) "✓ स्वीकृत — पर्खिंदै" else "✓ Approved",
+                                            style = MeroType.Caption.copy(color = colors.success, fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -539,7 +693,8 @@ fun MutualConsentCallOverlay(
                     "ACCEPTED" -> {
                         Surface(
                             shape = RoundedCornerShape(MeroRadius.pill),
-                            color = colors.success.copy(alpha = 0.16f)
+                            color = colors.surface2,
+                            border = BorderStroke(1.dp, colors.success)
                         ) {
                             Text(
                                 text = if (isNe) "HD कल जोडिएको छ · $formattedTimer" else "HD Connected · $formattedTimer",
@@ -649,6 +804,7 @@ fun MutualConsentCallOverlay(
                     }
                 }
             }
+        }
         }
     }
 }

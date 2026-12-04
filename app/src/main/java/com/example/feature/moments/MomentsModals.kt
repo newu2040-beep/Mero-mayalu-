@@ -8,7 +8,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,11 +65,13 @@ import com.example.core.designsystem.MeroButton
 import com.example.core.designsystem.MeroChip
 import com.example.core.designsystem.MeroIconButton
 import com.example.core.designsystem.MeroInput
+import com.example.core.designsystem.MeroMediaPreviewImage
 import com.example.core.designsystem.MeroPhotoBox
 import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.CulturePost
 import com.example.core.domain.SavedNote
 import com.example.core.localization.AppLanguage
@@ -234,7 +238,7 @@ fun CreateMomentSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -389,7 +393,8 @@ fun CreateMomentSheet(
             if (imageUploadError != null) {
                 Surface(
                     shape = RoundedCornerShape(MeroRadius.small),
-                    color = colors.danger.copy(alpha = 0.12f),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.danger),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -419,20 +424,20 @@ fun CreateMomentSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1.25f)
                         .clip(RoundedCornerShape(MeroRadius.card))
                 ) {
-                    MeroPhotoBox(
-                        photoData = imageData,
+                    MeroMediaPreviewImage(
+                        mediaData = imageData,
                         contentDescription = "Selected photo",
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(MeroSpacing.sm)
                             .clip(RoundedCornerShape(MeroRadius.pill))
-                            .background(colors.bg.copy(alpha = 0.85f))
+                            .background(colors.surface)
+                            .border(1.dp, colors.border, RoundedCornerShape(MeroRadius.pill))
                     ) {
                         MeroIconButton(
                             icon = Icons.Filled.Close,
@@ -694,7 +699,7 @@ fun SaveNoteSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),

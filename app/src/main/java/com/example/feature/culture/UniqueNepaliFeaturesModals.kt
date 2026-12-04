@@ -58,11 +58,13 @@ import com.example.core.designsystem.MeroCard
 import com.example.core.designsystem.MeroChip
 import com.example.core.designsystem.MeroIconButton
 import com.example.core.designsystem.MeroInput
+import com.example.core.designsystem.MeroMediaPreviewImage
 import com.example.core.designsystem.MeroPhotoBox
 import com.example.core.designsystem.MeroRadius
 import com.example.core.designsystem.MeroSecondaryButton
 import com.example.core.designsystem.MeroSpacing
 import com.example.core.designsystem.MeroType
+import com.example.core.designsystem.meroModalContainerColor
 import com.example.core.domain.PublicProfile
 import com.example.core.domain.TogetherMemory
 import com.example.core.localization.AppLanguage
@@ -135,7 +137,7 @@ fun LocationPrivacySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -320,7 +322,7 @@ fun VibeAndActivitySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -356,7 +358,7 @@ fun VibeAndActivitySheet(
                 val isSelected = selectedVibe == card.id
                 Surface(
                     shape = RoundedCornerShape(MeroRadius.card),
-                    color = if (isSelected) colors.primary.copy(alpha = 0.14f) else colors.surface2,
+                    color = if (isSelected) colors.surface else colors.surface2,
                     border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) colors.primary else colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -437,7 +439,7 @@ fun CompatibilityBreakdownSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -567,7 +569,7 @@ fun TogetherMemoriesSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = meroModalContainerColor()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(MeroSpacing.md),
@@ -640,12 +642,11 @@ fun TogetherMemoriesSheet(
                     testTag = "memory_note_input"
                 )
                 if (photoData.isNotBlank()) {
-                    MeroPhotoBox(
-                        photoData = photoData,
+                    MeroMediaPreviewImage(
+                        mediaData = photoData,
                         contentDescription = "Memory photo",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
                             .clip(RoundedCornerShape(MeroRadius.small))
                     )
                 }
@@ -725,12 +726,12 @@ fun TogetherMemoriesSheet(
                             )
                         }
                         if (mem.imageData.isNotBlank()) {
-                            MeroPhotoBox(
-                                photoData = mem.imageData,
+                            MeroMediaPreviewImage(
+                                messageId = mem.id,
+                                mediaData = mem.imageData,
                                 contentDescription = mem.title,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(160.dp)
                                     .clip(RoundedCornerShape(MeroRadius.small))
                             )
                         }
